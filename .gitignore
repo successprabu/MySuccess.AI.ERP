@@ -13,3 +13,6 @@ dist/
 *.log
 private/
 appsettings.Local.json
+
+# Local Tally XML/JSON financial exports
+exports/

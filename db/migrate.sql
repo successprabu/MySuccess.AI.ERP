@@ -333,3 +333,28 @@ END;
 COMMIT;
 GO
 
+
+SET XACT_ABORT ON;
+BEGIN TRANSACTION;
+IF NOT EXISTS (SELECT 1 FROM [__EFMigrationsHistory] WHERE [MigrationId] = N'20261231140000_QuoteRevisions')
+BEGIN
+CREATE TABLE [QuoteRevisions] (
+    [Id] int NOT NULL IDENTITY,
+    [CompanyId] uniqueidentifier NOT NULL,
+    [EnquiryId] int NOT NULL,
+    [Revision] int NOT NULL,
+    [Snapshot] nvarchar(max) NOT NULL,
+    [CreatedBy] uniqueidentifier NOT NULL,
+    [CreatedUtc] datetime2 NOT NULL,
+    [Approved] bit NULL,
+    [ReviewedBy] uniqueidentifier NULL,
+    [ReviewedUtc] datetime2 NULL,
+    CONSTRAINT [PK_QuoteRevisions] PRIMARY KEY ([Id]),
+    CONSTRAINT [FK_QuoteRevisions_Enquiries_EnquiryId] FOREIGN KEY ([EnquiryId]) REFERENCES [Enquiries] ([Id]) ON DELETE NO ACTION
+);
+CREATE UNIQUE INDEX [IX_QuoteRevisions_CompanyId_EnquiryId_Revision] ON [QuoteRevisions] ([CompanyId], [EnquiryId], [Revision]);
+CREATE INDEX [IX_QuoteRevisions_EnquiryId] ON [QuoteRevisions] ([EnquiryId]);
+INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion]) VALUES (N'20261231140000_QuoteRevisions', N'10.0.16');
+END;
+COMMIT;
+GO

@@ -24,6 +24,7 @@ public static class Endpoints
     {
         var api = app.MapGroup("/api").RequireAuthorization();
 
+        api.MapQuotations();
         api.MapGet("/customers", (string? q, ClaimsPrincipal user, ErpDb db) =>
         {
             var company = user.CompanyId();
@@ -103,6 +104,8 @@ public static class Endpoints
             var company = user.CompanyId();
             var enquiry = await db.Enquiries.SingleOrDefaultAsync(x => x.Id == id && x.CompanyId == company);
             if (enquiry is null) return Results.NotFound();
+            if (input.Status == EnquiryStatus.Quoted && enquiry.Status != EnquiryStatus.Quoted)
+                return Results.BadRequest(new { error = "Approve a quotation to mark this enquiry quoted." });
             enquiry.Status = input.Status;
             return await Save(db, () => Results.NoContent());
         }).RequireAuthorization(p => p.RequireRole(Roles.Admin, Roles.Sales));

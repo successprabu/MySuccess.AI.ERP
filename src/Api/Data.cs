@@ -13,6 +13,7 @@ public class AppUser : IdentityUser<Guid>
 
 public class ErpDb(DbContextOptions<ErpDb> options) : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>(options)
 {
+    public DbSet<QuoteRevision> QuoteRevisions => Set<QuoteRevision>();
     public DbSet<Customer> Customers => Set<Customer>();
     public DbSet<Product> Products => Set<Product>();
     public DbSet<Enquiry> Enquiries => Set<Enquiry>();
@@ -27,6 +28,12 @@ public class ErpDb(DbContextOptions<ErpDb> options) : IdentityDbContext<AppUser,
     protected override void OnModelCreating(ModelBuilder model)
     {
         base.OnModelCreating(model);
+        model.Entity<QuoteRevision>(q =>
+        {
+            q.Property(x => x.Snapshot).HasColumnType("nvarchar(max)").HasMaxLength(-1);
+            q.HasIndex(x => new { x.CompanyId, x.EnquiryId, x.Revision }).IsUnique();
+            q.HasOne<Enquiry>().WithMany().HasForeignKey(x => x.EnquiryId).OnDelete(DeleteBehavior.Restrict);
+        });
         model.Entity<Customer>().HasIndex(x => new { x.CompanyId, x.Name });
         model.Entity<Product>().Property(x => x.Price).HasPrecision(18, 2);
         model.Entity<Product>().Property(x => x.Sku).HasMaxLength(64);

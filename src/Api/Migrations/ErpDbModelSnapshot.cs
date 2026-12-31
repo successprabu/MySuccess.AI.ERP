@@ -392,6 +392,31 @@ namespace Api.Migrations
                     b.ToTable("Products");
                 });
 
+            modelBuilder.Entity("MySuccess.Domain.QuoteRevision", b =>
+                {
+                    b.Property<int>("Id").ValueGeneratedOnAdd().HasColumnType("int");
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+                    b.Property<bool?>("Approved").HasColumnType("bit");
+                    b.Property<Guid>("CompanyId").HasColumnType("uniqueidentifier");
+                    b.Property<Guid>("CreatedBy").HasColumnType("uniqueidentifier");
+                    b.Property<DateTime>("CreatedUtc").HasColumnType("datetime2");
+                    b.Property<int>("EnquiryId").HasColumnType("int");
+                    b.Property<Guid?>("ReviewedBy").HasColumnType("uniqueidentifier");
+                    b.Property<DateTime?>("ReviewedUtc").HasColumnType("datetime2");
+                    b.Property<int>("Revision").HasColumnType("int");
+                    b.Property<string>("Snapshot").IsRequired().HasMaxLength(-1).HasColumnType("nvarchar(max)");
+                    b.HasKey("Id");
+                    b.HasIndex("EnquiryId");
+                    b.HasIndex("CompanyId", "EnquiryId", "Revision").IsUnique();
+                    b.ToTable("QuoteRevisions");
+                });
+
+            modelBuilder.Entity("MySuccess.Domain.QuoteRevision", b =>
+                {
+                    b.HasOne("MySuccess.Domain.Enquiry", null)
+                        .WithMany().HasForeignKey("EnquiryId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                });
+
             modelBuilder.Entity("MySuccess.Domain.TallyStock", b =>
                 {
                     b.Property<int>("Id")

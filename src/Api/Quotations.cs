@@ -1,0 +1,135 @@
+using System.ComponentModel.DataAnnotations;
+using System.Data;
+using System.Security.Claims;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using MySuccess.Domain;
+
+namespace MySuccess.Api;
+
+public record DraftQuote(int EnquiryId, int PreviousRevision, DateOnly ValidUntil, [Required] decimal? TaxPercent);
+public record ReviewQuote([Required] bool? Approve, string? ConfirmRecipient);
+
+public static class Quotations
+{
+    private static DateOnly Today => DateOnly.FromDateTime(DateTime.UtcNow.AddMinutes(330));
+    private static QuoteSheet Read(QuoteRevision q) => JsonSerializer.Deserialize<QuoteSheet>(q.Snapshot)!;
+    private static object View(QuoteRevision q) => new
+    {
+        q.Id, q.EnquiryId, q.Revision, q.CreatedUtc, q.ReviewedUtc, q.Approved, sheet = Read(q)
+    };
+    private static IResult Conflict(string error) => Results.Conflict(new { error });
+
+    // Serialize decisions on the latest revision and the customer/product records it relies on.
+    private static Task<IResult> Write(ErpDb db, Func<Task<IResult>> change) =>
+        db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            db.ChangeTracker.Clear();
+            await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+            var result = await change();
+            await db.SaveChangesAsync();
+            await tx.CommitAsync();
+            return result;
+        });
+
+    private static Task<Enquiry?> Find(ErpDb db, Guid company, int id) =>
+        db.Enquiries.Include(e => e.Customer).Include(e => e.Lines).ThenInclude(l => l.Product)
+            .SingleOrDefaultAsync(e => e.CompanyId == company && e.Id == id);
+
+    private static QuoteSheet? Price(Enquiry e, DateOnly until, decimal tax)
+    {
+        if (e.Customer is not { IsActive: true } c || c.CompanyId != e.CompanyId || e.Lines.Count == 0 ||
+            e.Lines.Any(l => l.Product is not { IsActive: true, Price: > 0 } p ||
+                p.CompanyId != e.CompanyId || l.Quantity <= 0 || string.IsNullOrWhiteSpace(p.Unit))) return null;
+        return new(c.Name, c.Email?.Trim(), until, tax, e.Lines.OrderBy(l => l.Id).Select(l =>
+            new PricedItem(l.Product!.Sku, l.Product.Name, l.Product.Unit, l.Quantity, l.Product.Price)).ToArray());
+    }
+
+    private static bool Current(QuoteRevision q, Enquiry e)
+    {
+        var sheet = Read(q);
+        return sheet.ValidUntil >= Today && q.Snapshot == JsonSerializer.Serialize(Price(e, sheet.ValidUntil, sheet.TaxPercent));
+    }
+
+    public static void MapQuotations(this RouteGroupBuilder api)
+    {
+        var routes = api.MapGroup("/quotations");
+        routes.MapGet("/", async (ClaimsPrincipal user, ErpDb db, int? enquiryId) =>
+        {
+            var company = user.CompanyId();
+            var rows = await db.QuoteRevisions.AsNoTracking()
+                .Where(q => q.CompanyId == company && (enquiryId == null || q.EnquiryId == enquiryId))
+                .OrderByDescending(q => q.Id).Take(100).ToListAsync();
+            return rows.Select(View);
+        });
+
+        routes.MapPost("/draft", (DraftQuote input, ClaimsPrincipal user, ErpDb db) => Write(db, async () =>
+        {
+            if (input.TaxPercent is not decimal tax || tax is < 0 or > 100 || decimal.Round(tax, 2) != tax ||
+                input.ValidUntil < Today || input.PreviousRevision < 0)
+                return Results.BadRequest(new { error = "Check validity and enter a tax percentage from 0 to 100 with up to two decimals." });
+            var company = user.CompanyId();
+            var e = await Find(db, company, input.EnquiryId);
+            if (e == null) return Results.NotFound();
+            if (e.Status is not (EnquiryStatus.Open or EnquiryStatus.Quoted))
+                return Conflict("Review and open this enquiry before drafting.");
+            var sheet = Price(e, input.ValidUntil, tax);
+            if (sheet == null || sheet.Items.Any(i => i.Amount <= 0))
+                return Conflict("Check the active customer, product units and positive prices.");
+            var snapshot = JsonSerializer.Serialize(sheet);
+            var last = await db.QuoteRevisions.Where(q => q.CompanyId == company && q.EnquiryId == e.Id)
+                .OrderByDescending(q => q.Revision).FirstOrDefaultAsync();
+            if (last != null && last.Revision == input.PreviousRevision + 1 && last.Snapshot == snapshot)
+                return Results.Ok(View(last));
+            if ((last?.Revision ?? 0) != input.PreviousRevision)
+                return Conflict("Another revision exists. Refresh the quotation.");
+            var draft = new QuoteRevision
+            {
+                CompanyId = company, EnquiryId = e.Id, Revision = input.PreviousRevision + 1,
+                Snapshot = snapshot, CreatedUtc = DateTime.UtcNow,
+                CreatedBy = Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!)
+            };
+            e.Status = EnquiryStatus.Open;
+            db.Add(draft);
+            await db.SaveChangesAsync();
+            return Results.Ok(View(draft));
+        })).RequireAuthorization(p => p.RequireRole(Roles.Admin, Roles.Sales));
+
+        routes.MapPost("/{id:int}/review", (int id, ReviewQuote input, ClaimsPrincipal user, ErpDb db) => Write(db, async () =>
+        {
+            var company = user.CompanyId();
+            var q = await db.QuoteRevisions.SingleOrDefaultAsync(x => x.CompanyId == company && x.Id == id);
+            if (q == null) return Results.NotFound();
+            var e = await Find(db, company, q.EnquiryId);
+            if (e?.Status != EnquiryStatus.Open || q.Approved != null || input.Approve == null ||
+                await db.QuoteRevisions.AnyAsync(x => x.CompanyId == company && x.EnquiryId == q.EnquiryId && x.Revision > q.Revision))
+                return Conflict("Only the latest pending revision on an open enquiry can be reviewed.");
+            if (input.Approve == true)
+            {
+                var email = Read(q).Recipient;
+                if (string.IsNullOrWhiteSpace(email) || input.ConfirmRecipient != email || !Current(q, e))
+                    return Conflict("Verify the customer email, current prices and validity. Create a fresh revision if needed.");
+                if (!QuotePdf.Supported(Read(q)))
+                    return Conflict("PDF export currently requires printable English characters in customer, email and item fields.");
+                e.Status = EnquiryStatus.Quoted;
+            }
+            q.Approved = input.Approve;
+            q.ReviewedBy = Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
+            q.ReviewedUtc = DateTime.UtcNow;
+            return Results.Ok(View(q));
+        })).RequireAuthorization(p => p.RequireRole(Roles.Admin, Roles.Sales));
+
+        routes.MapGet("/{id:int}/pdf", async Task<IResult> (int id, ClaimsPrincipal user, ErpDb db, HttpResponse response) =>
+        {
+            response.Headers.CacheControl = "private, no-store";
+            var company = user.CompanyId();
+            var q = await db.QuoteRevisions.AsNoTracking().SingleOrDefaultAsync(x => x.CompanyId == company && x.Id == id);
+            if (q == null) return Results.NotFound();
+            var e = await Find(db, company, q.EnquiryId);
+            if (q.Approved != true || e?.Status != EnquiryStatus.Quoted || !Current(q, e) ||
+                await db.QuoteRevisions.AnyAsync(x => x.CompanyId == company && x.EnquiryId == q.EnquiryId && x.Revision > q.Revision))
+                return Conflict("Download requires the current, unexpired approved revision and unchanged customer and prices.");
+            return Results.File(QuotePdf.Render(q, Read(q)), "application/pdf", $"Q-{q.EnquiryId}-R{q.Revision}.pdf");
+        });
+    }
+}

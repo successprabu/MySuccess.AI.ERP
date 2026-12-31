@@ -35,3 +35,8 @@ static bool RejectsDtd()
 }
 Check(RejectsDtd(), "Tally DTD rejected");
 Check(TallyXml.StockRequest("A & B").Contains("A &amp; B"), "Tally company name escaped");
+
+var sheet = new QuoteSheet("Example", "buyer@example.com", new DateOnly(2099,1,1), 18m,
+    [new("B", "Bolt", "Nos", 1000, 10), new("N", "Nut", "Nos", 500, 15)]);
+Check(sheet.Subtotal == 17500 && sheet.Tax == 3150 && sheet.Total == 20650, "Live quote totals");
+Check(new PricedItem("A", "A", "kg", 0.005m, 1m).Amount == 0.01m, "Round half paise up");

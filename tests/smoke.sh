@@ -30,7 +30,7 @@ fi
 expect 401 POST /api/auth/login "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"wrong-password\"}"
 ADMIN=$(login "$ADMIN_EMAIL" "$ADMIN_PASSWORD")
 expect 200 GET /api/auth/me "" "$ADMIN"
-expect 201 POST /api/customers '{"name":"ABC Industries"}' "$ADMIN"; CUSTOMER=$(jq .id /tmp/body)
+expect 201 POST /api/customers '{"name":"ABC Industries","email":"buyer@example.com"}' "$ADMIN"; CUSTOMER=$(jq .id /tmp/body)
 expect 400 POST /api/customers '{"name":""}' "$ADMIN"
 expect 201 POST /api/products '{"sku":"M10","name":"M10 bolt","unit":"Nos","price":10}' "$ADMIN"; PRODUCT=$(jq .id /tmp/body)
 expect 409 POST /api/products '{"sku":"M10","name":"Duplicate","unit":"Nos","price":1}' "$ADMIN"
@@ -53,3 +53,27 @@ code=$(curl -sS -o /tmp/body -w '%{http_code}' -X POST "$BASE/api/tally/stock" -
 echo "PASS connector push"
 expect 200 GET /api/tally/stock "" "$VIEWER"
 jq -e 'length == 1 and .[0].quantity == 600' /tmp/body >/dev/null
+
+draft=$(jq -nc --argjson id "$ID" '{enquiryId:$id,previousRevision:0,taxPercent:18,validUntil:"2099-01-01"}')
+expect 403 POST /api/quotations/draft "$draft" "$VIEWER"
+expect 200 POST /api/quotations/draft "$draft" "$ADMIN"
+Q=$(jq .id /tmp/body)
+jq -e '.sheet.total == 11800 and .revision == 1' /tmp/body
+expect 200 POST /api/quotations/draft "$draft" "$ADMIN"
+test "$Q" = "$(jq .id /tmp/body)"
+expect 409 GET "/api/quotations/$Q/pdf" "" "$ADMIN"
+review='{"approve":true,"confirmRecipient":"buyer@example.com"}'
+expect 403 POST "/api/quotations/$Q/review" "$review" "$VIEWER"
+expect 409 POST "/api/quotations/$Q/review" '{"approve":true,"confirmRecipient":"wrong@example.com"}' "$ADMIN"
+expect 200 POST "/api/quotations/$Q/review" "$review" "$ADMIN"
+expect 200 GET "/api/quotations/$Q/pdf" "" "$ADMIN"
+grep -aq '^%PDF-' /tmp/body
+expect 200 GET "/api/quotations?enquiryId=$ID" "" "$VIEWER"
+expect 200 PUT "/api/products/$PRODUCT" '{"sku":"M10","name":"M10 bolt","unit":"Nos","price":11}' "$ADMIN"
+expect 409 GET "/api/quotations/$Q/pdf" "" "$ADMIN"
+expect 200 POST /api/quotations/draft "$(jq -c '.previousRevision=1' <<<"$draft")" "$ADMIN"
+Q2=$(jq .id /tmp/body)
+jq -e '.revision == 2 and .sheet.total == 12980 and .approved == null' /tmp/body
+expect 200 POST "/api/quotations/$Q2/review" '{"approve":false}' "$ADMIN"
+expect 409 POST "/api/quotations/$Q2/review" "$review" "$ADMIN"
+expect 409 GET "/api/quotations/$Q2/pdf" "" "$ADMIN"

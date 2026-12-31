@@ -11,7 +11,7 @@ interface Quote {
 @Component({
   selector: 'erp-root',
   template: `
-    <header><strong>MySuccess / ERP</strong><span>Demo � Tally offline</span></header>
+    <header><strong>MySuccess / ERP</strong><span>Demo / Tally offline</span></header>
     <main>
       <small>SALES &nbsp; / &nbsp; ABC INDUSTRIES</small>
       <h1>Quotation desk</h1>
@@ -20,7 +20,7 @@ interface Quote {
             (input)="quote = undefined; error = ''">
         <label>M10 bolts<input #b [readonly]="busy" type="number" required min="0" max="100000" value="1000"></label>
         <label>M12 nuts<input #n [readonly]="busy" type="number" required min="0" max="100000" value="500"></label>
-        <button [disabled]="busy">{{busy ? 'Checking.' : 'Preview quotation'}}</button>
+        <button [disabled]="busy">{{busy ? 'Checking...' : 'Preview quotation'}}</button>
       </form>
       <div aria-live="polite">
         @if(error){<p role="alert">{{error}}</p>}
@@ -34,7 +34,7 @@ interface Quote {
                 <td [class.warn]="line.shortage > 0">{{line.shortage}}</td><td>{{money.format(line.amount)}}</td></tr>
               }
             </table>
-            <p>Subtotal {{money.format(q.subtotal)}} � Sample tax (18%) {{money.format(q.tax)}}</p>
+            <p>Subtotal {{money.format(q.subtotal)}} / Sample tax (18%) {{money.format(q.tax)}}</p>
             <h2>Total {{money.format(q.total)}}</h2>
           </section>
         }

@@ -1,0 +1,8 @@
+DirectoryIndex index.html
+RewriteEngine On
+RewriteRule ^(?:\.git[^/]*|\.env[^/]*|\.dockerignore|src|tests|web|automation|db|AGENTS\.md|README\.md|MySuccess\.slnx|compose\.ya?ml|Dockerfile)(?:/|$) - [F,NC,L]
+<IfModule mod_headers.c>
+  <FilesMatch "^(index\.html|version\.txt)$">
+    Header set Cache-Control "no-cache, must-revalidate"
+  </FilesMatch>
+</IfModule>

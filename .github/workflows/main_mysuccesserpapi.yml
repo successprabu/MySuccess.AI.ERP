@@ -65,4 +65,23 @@ jobs:
           app-name: 'mysuccesserpapi'
           slot-name: 'Production'
           package: .
-          
+      - name: Verify deployed API, Scalar and SQL readiness
+        shell: bash
+        env:
+          API: https://mysuccesserpapi-hegbf4ckhqd0h0bq.southindia-01.azurewebsites.net
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --retry 5 --retry-all-errors --max-time 40 "$API/health" | jq -e 'has("database")' >/dev/null
+          curl --fail --silent --show-error --location --max-time 30 "$API/scalar/v1" -o /dev/null
+          for attempt in {1..12}; do
+            if curl --fail --silent --show-error --max-time 30 "$API/openapi/v1.json" | jq -e '.paths["/health/ready"]' >/dev/null; then break; fi
+            if [[ "$attempt" == 12 ]]; then exit 1; fi
+            sleep 10
+          done
+          code=$(curl --silent --show-error --max-time 100 -o ready.json -w '%{http_code}' "$API/health/ready")
+          status=$(jq -r '.database' ready.json)
+          case "$status" in
+            ready) echo "Database ready. Setup available: $(jq -r '.setupAvailable == true' ready.json)" ;;
+            "migration required"|"not configured"|"roles missing"|"unavailable") echo "::warning::ERP database: $status (HTTP $code)" ;;
+            *) echo "::error::Unexpected readiness response (HTTP $code)"; exit 1 ;;
+          esac

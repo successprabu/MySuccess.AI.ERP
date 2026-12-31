@@ -30,7 +30,9 @@ Keep secrets out of the repository. It is public.
 
 ## Hostinger automatic deployment
 
-Add repository secrets `HOSTINGER_FTP_HOST`, `HOSTINGER_FTP_USER` and `HOSTINGER_FTP_PASSWORD`. Set the repository variable `HOSTINGER_FTP_DIR` if the site is not in `public_html` (an FTP account rooted in the site folder needs `.`). Pushes to `main` that change `web/` then upload the site.
+Push changes under `web/` to `main` or run **Deploy Angular to Hostinger** manually on main. GitHub builds Angular, hashes assets and publishes only the browser output to the `hostinger` branch. The build job has read-only access and the publish job uses the GitHub Actions token. No FTP secrets are required.
+
+In Hostinger Git, use `successprabu/MySuccess.AI.ERP`, branch `hostinger`, source `./`, destination `public_html`, automatic deployments enabled. Never connect the source branch directly to public_html. Compare the website's `/version.txt` with the deployed source commit. Roll back by reverting the relevant web change on main. A failed build leaves the last release intact.
 
 If the site address changes, update `Cors__Origins__0` on the API. The API address is set in `web/src/app/api.ts`.
 

@@ -1,44 +1,86 @@
-name: Package Angular for Hostinger
+name: Deploy Angular to Hostinger
 on:
   workflow_dispatch:
   push:
     branches: [main]
     paths: ['web/**', '.github/workflows/build-web.yml']
+
 permissions:
   contents: read
+concurrency:
+  group: hostinger-erp
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
-    env:
-      FTP_HOST: ${{ secrets.HOSTINGER_FTP_HOST }}
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
       - run: npm ci --no-audit --no-fund
         working-directory: web
-      - run: npm run build
+      - run: npm run build -- --output-hashing=all
         working-directory: web
+      - name: Validate browser output and stamp the release
+        working-directory: web/dist/erp/browser
+        run: |
+          set -euo pipefail
+          test -s index.html
+          grep -q '<erp-root' index.html
+          test -s "$(find . -maxdepth 1 -name 'main-*.js' -print -quit)"
+          printf '%s\n' "$GITHUB_SHA" > version.txt
       - uses: actions/upload-artifact@v4
         with:
           name: erp-hostinger
           path: web/dist/erp/browser/
           if-no-files-found: error
-      # Runs only after the FTP secrets are added to the repository.
-      - name: Deploy to Hostinger over FTPS
-        if: github.ref == 'refs/heads/main' && env.FTP_HOST != ''
-        env:
-          FTP_HOST: ${{ secrets.HOSTINGER_FTP_HOST }}
-          FTP_USER: ${{ secrets.HOSTINGER_FTP_USER }}
-          FTP_PASSWORD: ${{ secrets.HOSTINGER_FTP_PASSWORD }}
-          FTP_DIR: ${{ vars.HOSTINGER_FTP_DIR || 'public_html' }}
-        working-directory: web/dist/erp/browser
+
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: erp-hostinger
+          path: release
+      - name: Publish static files on the isolated hostinger branch
         run: |
-          # index.html goes last so it never points at files that are not there yet.
-          { find . -type f ! -name index.html -printf '%P\n'; echo index.html; } | while read -r file; do
-            curl --fail --silent --show-error --ssl-reqd --ftp-create-dirs --retry 3 \
-              --user "$FTP_USER:$FTP_PASSWORD" -T "$file" "ftp://$FTP_HOST/$FTP_DIR/$file"
-          done
+          set -euo pipefail
+          test "$(cat release/version.txt)" = "$GITHUB_SHA"
+          test -s release/index.html
+          cat > release/.htaccess <<'RULES'
+          DirectoryIndex index.html
+          RewriteEngine On
+          RewriteRule ^(?:\.git[^/]*|\.env[^/]*|\.dockerignore|src|tests|web|automation|db|AGENTS\.md|README\.md|MySuccess\.slnx|compose\.ya?ml|Dockerfile)(?:/|$) - [F,NC,L]
+          <IfModule mod_headers.c>
+            <FilesMatch "^(index\.html|version\.txt)$">
+              Header set Cache-Control "no-cache, must-revalidate"
+            </FilesMatch>
+          </IfModule>
+          RULES
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          parents=()
+          if git ls-remote --exit-code --heads origin hostinger >/dev/null; then
+            git fetch --no-tags --depth=1 origin refs/heads/hostinger
+            parents=(-p "$(git rev-parse FETCH_HEAD)")
+          fi
+          # Create a tree from the artifact only, without source or source history.
+          export GIT_INDEX_FILE="$RUNNER_TEMP/erp-static-index"
+          git read-tree --empty
+          git add -f -- release/
+          tree=$(git write-tree --prefix=release/)
+          commit=$(git commit-tree "$tree" "${parents[@]}" -m "Deploy ERP UI $GITHUB_SHA")
+          git push origin "$commit:refs/heads/hostinger"

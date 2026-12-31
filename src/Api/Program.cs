@@ -1,15 +1,75 @@
+using System.Text.Json.Serialization;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.OpenApi;
+using MySuccess.Api;
 using MySuccess.Domain;
+using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddCors(options => options.AddPolicy("QuotationPreview", policy =>
-    policy.WithOrigins("https://insightful-mediumaquamarine-ibis-94.hostingersite.com")
-          .WithMethods("POST")
-          .WithHeaders("Content-Type")));
+var config = builder.Configuration;
+var connection = config.GetConnectionString("Erp");
+var hasDatabase = !string.IsNullOrWhiteSpace(connection);
+var origins = config.GetSection("Cors:Origins").Get<string[]>() ?? [];
+
+builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
+    policy.WithOrigins(origins).WithMethods("GET", "POST", "PUT").WithHeaders("Content-Type", "Authorization")));
+builder.Services.AddValidation();
+builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+builder.Services.AddOpenApi(options => options.AddDocumentTransformer((document, _, _) =>
+{
+    document.Components ??= new OpenApiComponents();
+    document.Components.SecuritySchemes = new Dictionary<string, IOpenApiSecurityScheme>
+    {
+        ["Bearer"] = new OpenApiSecurityScheme { Type = SecuritySchemeType.Http, Scheme = "bearer" }
+    };
+    document.Security = [new OpenApiSecurityRequirement { [new OpenApiSecuritySchemeReference("Bearer", document)] = [] }];
+    return Task.CompletedTask;
+}));
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("login", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1) }));
+});
+
+if (hasDatabase)
+{
+    builder.Services.AddDbContext<ErpDb>(o => o.UseSqlServer(connection, sql => sql.EnableRetryOnFailure()));
+    builder.Services.AddAuthentication(IdentityConstants.BearerScheme)
+        .AddBearerToken(IdentityConstants.BearerScheme, o => o.BearerTokenExpiration = TimeSpan.FromHours(8));
+    builder.Services.AddAuthorization();
+    builder.Services.AddIdentityCore<AppUser>(o =>
+        {
+            o.User.RequireUniqueEmail = true;
+            o.Password.RequiredLength = 10;
+            o.Lockout.MaxFailedAccessAttempts = 5;
+        })
+        .AddRoles<IdentityRole<Guid>>()
+        .AddEntityFrameworkStores<ErpDb>()
+        .AddSignInManager()
+        .AddClaimsPrincipalFactory<CompanyClaims>();
+}
+
 var app = builder.Build();
 app.UseCors();
+app.UseRateLimiter();
+if (hasDatabase)
+{
+    app.UseAuthentication();
+    app.UseAuthorization();
+}
+
+if (config.GetValue("ApiDocs:Enabled", true))
+{
+    app.MapOpenApi();
+    app.MapScalarApiReference(); // /scalar
+}
 
 app.MapGet("/", () => Results.Redirect("/health"));
-app.MapGet("/health", () => Results.Ok(Demo.Status));
+app.MapGet("/health", () => Results.Ok(new { Demo.Status, database = hasDatabase ? "configured" : "not configured" }));
 app.MapPost("/api/demo/quotation", (Request request) =>
 {
     try { return Results.Ok(Demo.Calculate(request)); }
@@ -17,5 +77,27 @@ app.MapPost("/api/demo/quotation", (Request request) =>
     {
         return Results.BadRequest(new { error = "Enter 0-100,000 whole units per item and at least one unit overall." });
     }
-}).RequireCors("QuotationPreview");
+});
+
+if (hasDatabase)
+{
+    app.MapAuth();
+    app.MapErp();
+    try
+    {
+        using var scope = app.Services.CreateScope();
+        // Schema changes on a live database must be switched on deliberately.
+        if (config.GetValue<bool>("Database:MigrateOnStartup"))
+            await scope.ServiceProvider.GetRequiredService<ErpDb>().Database.MigrateAsync();
+        await Auth.Seed(scope.ServiceProvider, config);
+    }
+    catch (Exception e)
+    {
+        app.Logger.LogError(e, "Database setup failed. Check the connection string and migrations.");
+    }
+}
+else
+{
+    app.Map("/api/{**path}", () => Results.Problem("The database is not configured.", statusCode: 503));
+}
 app.Run();

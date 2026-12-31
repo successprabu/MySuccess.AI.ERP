@@ -9,7 +9,7 @@ Start with email → structured enquiry → verified price/stock → approved qu
 ## Boundaries
 
 - Angular presents queues, document previews, revision differences, role-restricted approvals, exceptions and last successful sync per dataset. Show Asia/Kolkata dates and INR with Indian digit grouping. Store instants in UTC and business dates as dates.
-- ASP.NET Core 10 owns authorization, all calculations, transitions, PDF quotation/packing generation, durable outbox, approval checks and audit. PostgreSQL holds operational records. Use a modular application. Follow existing conventions if this is an established project.
+- ASP.NET Core 10 owns authorization, all calculations, transitions, PDF quotation/packing generation, durable outbox, approval checks and audit. SQL Server (Azure SQL in production) holds operational records through EF Core migrations. Use a modular application. Follow existing conventions if this is an established project.
 - n8n owns triggers, routing, schedules, provider calls and error notifications. Store sanitized, inactive workflow exports in version control. Use a separate database or credentials for n8n. Use scoped HTTP endpoints, never direct writes to ERP tables. Do not schedule the same action in two systems.
 - A local .NET Worker reads the selected Tally company via allow-listed XML export requests on the private network. Push changes outbound over authenticated HTTPS. Never expose Tally to the internet or relay model-supplied XML. Disable external XML entities. Verify version, report fields, units, warehouse mapping, optional vouchers, order references, bill allocations and available PDF export with sample data first.
 - Tally owns posted invoices, credit adjustments, receipts and bill balances. Take stock and order records from verified reports. Use approved price lists with effective dates. ERP owns enquiries, quotation revisions, reservations absent from Tally, packing and confirmed scheduling. Choose one authoritative dispatch record per company. Reconcile linked delivery notes to warehouse events, never count both.
@@ -21,6 +21,17 @@ Start with email → structured enquiry → verified price/stock → approved qu
 - automation/n8n/ for numbered JSON exports and import instructions
 - tests/ for domain, API, connector and workflow fixtures
 - docs/ for schema mappings, business decisions and recovery instructions
+
+## Implemented architecture
+
+- src/Api: ASP.NET Core 10 minimal API, EF Core (SQL Server), ASP.NET Core Identity with bearer tokens, roles Admin, Sales and Viewer, OpenAPI with Scalar at /scalar. No separate Infrastructure project yet.
+- src/Domain: entities, demo quotation and Tally export request and parsing.
+- web/: Angular 20 dashboard and management screens.
+- Every business query filters by the CompanyId taken from the signed-in user. Keep new queries the same way.
+- Only Admin changes products and prices. Sales and Admin change customers and enquiries. Viewer reads.
+- Migrations run at startup only when Database:MigrateOnStartup is true. Never enable it for live data without authorization. Regenerate db/migrate.sql with each new migration.
+- TallyConnector sends one fixed stock export request and posts results to /api/tally/stock. No Tally writes.
+- Not yet built: quotation revisions, approvals, audit log, outbox, purchase orders, dispatch, invoices and collections.
 
 ## Workflow contract
 

@@ -1,43 +1,42 @@
 # MySuccess AI ERP
 
-Local starter for the enquiry-to-payment pilot. Only the **sample quotation preview** is implemented. It uses fictional ABC Industries quantities and fixed illustrative rates in memory. No credentials, AI calls, customer data, accounting writes or live messages are needed.
+Enquiry-to-payment pilot. Working now: sign-in with roles (Admin, Sales, Viewer), dashboard, customers, products, enquiries, a sample quotation preview and a read-only Tally stock sync. Quotations from real data, PDFs, purchase orders, dispatch, invoices and collections are not built yet. Nothing is sent to anyone.
 
-## Run the demo locally
+## Run locally
 
-Install .NET 10 SDK and Node 22.12+ within the Node 22 line. From the repository root:
-
-~~~sh
-dotnet build MySuccess.slnx -m:1
-dotnet run --project tests/Checks
-dotnet run --project src/Api
-~~~
-
-Check http://127.0.0.1:5080/health. In another terminal:
+Needs .NET 10 SDK, Node 22.12+ and SQL Server (Docker is enough).
 
 ~~~sh
-cd web
-npm install
-npm start
+export ConnectionStrings__Erp='Server=localhost;Database=erp;User Id=sa;Password=<password>;TrustServerCertificate=true'
+export Database__MigrateOnStartup=true
+export Seed__AdminEmail=you@example.com
+export Seed__AdminPassword='<at least 10 chars, upper, lower, digit, symbol>'
+dotnet run --project src/Api          # API docs at http://127.0.0.1:5080/scalar
+cd web && npm ci && npm start          # http://localhost:4200
 ~~~
 
-Open http://localhost:4200 and click **Preview quotation**. Angular proxies /api to port 5080. Keep the first generated package-lock.json for reproducible installs. Run npm run build to verify the frontend.
+Or copy `.env.example` to `.env`, fill it in and run `docker compose up -d --build`.
 
-POST /api/demo/quotation accepts {"bolts":1000,"nuts":500}. Expect ₹17,500 subtotal, ₹3,150 illustrative tax, ₹20,650 total and 400 bolts short. This is a packing estimate. Dispatch requires separate confirmation.
+Without a connection string the API still starts and serves `/health` and the sample quotation; other `/api` routes return 503.
 
-## Optional Docker Compose demo
+## Azure SQL
 
-Stop the local API first because Compose also binds 5080. Copy .env.example to .env. Supply two separate random 32-byte hex values and keep the encryption key stable. Never commit .env.
+1. Create the database, then run `db/migrate.sql` against it (Azure portal > Query editor). It is safe to run again.
+2. In the App Service, under Environment variables, add the connection string named `Erp` (type SQLAzure), and app settings `Seed__AdminEmail` and `Seed__AdminPassword`.
+3. Restart. Sign in, change the password, then remove `Seed__AdminPassword`.
 
-~~~sh
-docker compose config --quiet
-docker compose up -d --build
-docker compose ps
-~~~
+Keep secrets out of the repository. It is public.
 
-Open http://localhost:5678, create a local owner, import automation/n8n/WF-02-demo.json and execute manually. It calls the API via the Compose network and returns the same quote. Leave the workflow inactive. Run Angular separately as above. Use docker compose down to stop without deleting volumes.
+## Hostinger automatic deployment
 
-PostgreSQL initializes db/001.sql on first startup with a new volume. The demo does not persist requests yet. n8n stores its own state in a separate local volume. Pin tested images before deploying. Keep this unauthenticated demo local.
+Add repository secrets `HOSTINGER_FTP_HOST`, `HOSTINGER_FTP_USER` and `HOSTINGER_FTP_PASSWORD`. Set the repository variable `HOSTINGER_FTP_DIR` if the site is not in `public_html` (an FTP account rooted in the site folder needs `.`). Pushes to `main` that change `web/` then upload the site.
 
-## Next work
+If the site address changes, update `Cors__Origins__0` on the API. The API address is set in `web/src/app/api.ts`.
 
-AGENTS.md describes the target architecture and acceptance tests. The TallyConnector worker is deliberately offline. Confirm Tally version, stock units, company identity, approved pricing, bill allocations and invoice PDF access against a test company before adding read-only sync. Add authentication, company isolation, durable storage and approval history before connecting an inbox or AI model.
+## Tally connector
+
+Off by default. On the computer that can reach Tally, set `Tally__Enabled=true`, `Tally__Url` (for example `http://localhost:9000`), `Tally__Company`, `Erp__Url` and `Erp__ApiKey`, then `dotnet run --project src/TallyConnector`. On the API set `Tally__ApiKey` to the same random value (32 characters or more). It only exports stock items. It has not been verified against a real Tally company: compare the first sync with Tally's stock summary before relying on it.
+
+## Checks
+
+`dotnet run --project tests/Checks` runs the domain checks. `tests/smoke.sh` exercises a running API against an empty SQL Server; CI runs both on every branch other than `main`.

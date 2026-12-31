@@ -34,6 +34,7 @@ export async function api<T = void>(path: string, method = 'GET', body?: unknown
     throw Error(fields || problem.error || problem.detail ||
       (response.status === 403 ? 'Your role does not allow this.' : `Request failed (${response.status}).`));
   }
+  if (response.headers.get('Content-Type')?.startsWith('application/pdf')) return await response.blob() as T;
   const text = await response.text();
   return (text ? JSON.parse(text) : undefined) as T;
 }

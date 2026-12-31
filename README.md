@@ -1,6 +1,16 @@
 # MySuccess AI ERP
 
-Enquiry-to-payment pilot. Working now: sign-in with roles (Admin, Sales, Viewer), dashboard, customers, products, enquiries, a sample quotation preview and a read-only Tally stock sync. Quotations from real data, PDFs, purchase orders, dispatch, invoices and collections are not built yet. Nothing is sent to anyone.
+Enquiry-to-payment pilot with role-based access, dashboard, customer and product masters, enquiries, versioned quotations, approved PDF downloads and read-only Tally stock import. Customer delivery, purchase orders, dispatch, invoicing and collections are pending.
+
+## Phase 3 · Quotations
+
+1. Add an active customer with a verified email and active products with positive INR prices. Create an enquiry and change Review to Open.
+2. In Quotations, choose the enquiry, enter a validity date and the applicable aggregate tax percentage. No tax rate is assumed. Create the draft.
+3. Admin or Sales can review the recipient, lines and total. Reject or tick the verification box and approve. Approval marks the enquiry Quoted. No message is sent. The approver can be the drafter.
+4. Download the current approved PDF. PDF fields currently require printable ASCII. Stock and dates need separate verification. A changed price or recipient, expired validity or newer revision blocks the old download. Create and approve a new revision to use updated details.
+5. For example, 1,000 bolts at ₹10 and 500 nuts at ₹15 give ₹17,500 before tax. Entering 18% gives a ₹20,650 total. Rates come from the product master.
+
+The migration adds QuoteRevisions with an enquiry foreign key and a unique company/enquiry/revision index. Apply the idempotent SQL only to the intended ERP database after authorization. Check /health/ready and the revision list. For rollback, restore the previous API and UI together and keep the added table for reconciliation. Never drop approved documents during a rollback.
 
 ## Run locally
 

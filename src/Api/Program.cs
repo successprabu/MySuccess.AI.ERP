@@ -114,6 +114,17 @@ if (hasDatabase)
         // Schema changes on a live database must be switched on deliberately.
         if (config.GetValue<bool>("Database:MigrateOnStartup"))
             await scope.ServiceProvider.GetRequiredService<ErpDb>().Database.MigrateAsync();
+        // One approved rollout only. Do not enable general startup migrations in production.
+        else if (Environment.GetEnvironmentVariable("WEBSITE_SITE_NAME") == "mysuccesserpapi")
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ErpDb>();
+            var target = db.Database.GetDbConnection();
+            if (target.Database.Equals("ERP", StringComparison.OrdinalIgnoreCase) &&
+                target.DataSource.Split(',')[0].Replace("tcp:", "", StringComparison.OrdinalIgnoreCase)
+                    .Equals("mysucccess2026.database.windows.net", StringComparison.OrdinalIgnoreCase) &&
+                (await db.Database.GetPendingMigrationsAsync()).SequenceEqual(["20261231140000_QuoteRevisions"]))
+                await db.Database.MigrateAsync("20261231140000_QuoteRevisions");
+        }
         await Auth.Seed(scope.ServiceProvider, config);
     }
     catch (Exception e)

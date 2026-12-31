@@ -3,6 +3,7 @@ import { bootstrapApplication } from '@angular/platform-browser';
 import { api, setToken, token } from './app/api';
 import { Dashboard } from './app/dashboard';
 import { Enquiries } from './app/enquiries';
+import { Quotations } from './app/quotations';
 import { QuotePreview } from './app/quote-preview';
 import { Page, Records } from './app/records';
 
@@ -32,7 +33,7 @@ const pages: Record<string, Page> = {
 
 @Component({
   selector: 'erp-root',
-  imports: [Dashboard, Enquiries, QuotePreview, Records],
+  imports: [Dashboard, Enquiries, Quotations, QuotePreview, Records],
   template: `
     <header>
       <strong>MySuccess / ERP</strong>
@@ -82,7 +83,7 @@ const pages: Record<string, Page> = {
             @switch(current()){
               @case('Dashboard'){<erp-dashboard />}
               @case('Enquiries'){<erp-enquiries [roles]="roles()" />}
-              @case('Quote preview'){<erp-quote-preview />}
+              @case('Quotations'){<erp-quotations [roles]="roles()" />}
               @case('Customers'){<erp-records [page]="pages['Customers']" [roles]="roles()" />}
               @case('Products'){<erp-records [page]="pages['Products']" [roles]="roles()" />}
               @case('Tally stock'){<erp-records [page]="pages['Tally stock']" [roles]="roles()" />}
@@ -105,7 +106,7 @@ class App {
   canSetup = signal(false);
   setup = signal(false);
   notice = signal('');
-  menu = computed(() => ['Dashboard', 'Enquiries', 'Customers', 'Products', 'Tally stock', 'Quote preview',
+  menu = computed(() => ['Dashboard', 'Enquiries', 'Quotations', 'Customers', 'Products', 'Tally stock',
     ...(this.roles().includes('Admin') ? ['Users'] : [])]);
 
   constructor() {

@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches-ignore: [main]
+    branches-ignore: [main, hostinger]
   pull_request:
 permissions:
   contents: read
@@ -21,6 +21,7 @@ jobs:
         with:
           dotnet-version: '10.x'
       - run: dotnet build MySuccess.slnx -c Release
+      - run: dotnet test MySuccess.slnx -c Release --no-build
       - run: dotnet run --project tests/Checks -c Release --no-build
       - name: API smoke test on SQL Server
         env:

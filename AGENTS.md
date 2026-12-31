@@ -33,7 +33,15 @@ Start with email → structured enquiry → verified price/stock → approved qu
 - Only Admin changes products and prices. Sales and Admin change customers and enquiries. Viewer reads.
 - Migrations run at startup only when Database:MigrateOnStartup is true. Never enable it for live data without authorization. Regenerate db/migrate.sql with each new migration.
 - TallyConnector sends one fixed stock export request and posts results to /api/tally/stock. No Tally writes.
-- Not yet built: quotation revisions, approvals, audit log, outbox, purchase orders, dispatch, invoices and collections.
+- Phase 3 adds the Quotations screen, /api/quotations endpoints and QuoteRevisions. Only Admin and Sales may draft and review. Viewer can read and download current approved PDFs. Every change creates a new price and recipient snapshot. Preserve revision numbers, UTC actor records, serializable transitions and replay protection. Quoted means internally approved, never sent. Check the exact revision, recipient, expiry and prices again before any future delivery.
+- The operator explicitly enters one aggregate tax percentage. The API rounds each item and then overall tax to paise, midpoint away from zero. No automatic GST decisions. The pilot PDF currently needs printable ASCII data. Availability and delivery are unconfirmed. Do not promise stock from this quote.
+- Still pending: effective-dated pricing, verified Tally item mapping and freshness, outbound queue, automated email, full audit ledger, purchase orders, dispatch, invoices and collections.
+
+## Deployment and verification
+
+- Work on a feature branch first. Run the SQL Server smoke suite and Angular build before promoting changes. Regenerate db/migrate.sql for schema changes. Require explicit approval per live migration. Never commit connection strings or enable unrestricted production migrations.
+- main changes in web/ run .github/workflows/build-web.yml. GitHub builds Angular and publishes only compiled assets to the hostinger branch. Do not edit that branch by hand. Hostinger Git auto-deploys ./ to public_html on insightful-mediumaquamarine-ibis-94.hostingersite.com. Never point Hostinger at main. The workflow checks version.txt, the homepage and the JavaScript bundle.
+- API changes on main deploy through .github/workflows/main_mysuccesserpapi.yml to mysuccesserpapi. Check /health/ready, /scalar and the expected OpenAPI routes. ERP_BOOTSTRAP_KEY stays removed after setup. To roll back code, revert the affected source change and retain business data.
 
 ## Workflow contract
 

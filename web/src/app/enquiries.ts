@@ -17,6 +17,7 @@ interface Option { id: number; name: string; sku?: string; isActive: boolean; }
   selector: 'erp-enquiries',
   template: `
     <h1>Enquiries</h1>
+    <p>Set a reviewed enquiry to Open, then select it in Quotations. Approval marks it Quoted.</p>
     @if(error()){<p role="alert">{{error()}}</p>}
     @if(canWrite()){
       <form class="panel" #form (submit)="$event.preventDefault(); save(form)">
@@ -50,7 +51,7 @@ interface Option { id: number; name: string; sku?: string; isActive: boolean; }
         <tr><th>Customer</th><th>Items</th><th>Source</th><th>Required by</th><th>Received (IST)</th><th>Status</th></tr>
         @for(e of rows(); track e.id){
           <tr>
-            <td>{{e.customer}}@if(e.notes){<br><small>{{e.notes}}</small>}</td>
+            <td>#{{e.id}} · {{e.customer}}@if(e.notes){<br><small>{{e.notes}}</small>}</td>
             <td>@for(l of e.lines; track $index){<div>{{l.sku}} x {{l.quantity}} {{l.unit}}</div>}</td>
             <td>{{e.source}}</td>
             <td>{{e.requiredBy ? day(e.requiredBy) : 'Not given'}}</td>
@@ -58,7 +59,7 @@ interface Option { id: number; name: string; sku?: string; isActive: boolean; }
             <td>
               @if(canWrite()){
                 <select aria-label="Status" (change)="setStatus(e, $any($event.target).value)">
-                  @for(s of statuses; track s){<option [selected]="s === e.status">{{s}}</option>}
+                  @for(s of statuses; track s){<option [disabled]="s === 'Quoted'" [selected]="s === e.status">{{s}}</option>}
                 </select>
               } @else {{{e.status}}}
             </td>

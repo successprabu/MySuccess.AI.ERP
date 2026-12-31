@@ -1,0 +1,4 @@
+# Local financial exports (never commit raw company data)
+exports/
+bin/
+obj/

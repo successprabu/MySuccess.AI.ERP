@@ -1,0 +1,15 @@
+bin/
+obj/
+node_modules/
+dist/
+.angular/
+.env
+.env.*
+!.env.example
+.vs/
+*.user
+*.pfx
+*.key
+*.log
+private/
+appsettings.Local.json

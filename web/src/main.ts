@@ -47,13 +47,25 @@ const pages: Record<string, Page> = {
           <erp-quote-preview />
           <button class="secondary" (click)="preview.set(false)">Back to sign in</button>
         } @else {
-          <h1>Sign in</h1>
+          <h1>{{setup() ? 'Create first administrator' : 'Sign in'}}</h1>
+          @if (setup()) {
+            <p>Use the one-time setup key from the ERP App Service. Choose a separate password with at least 10 characters, including uppercase, lowercase, a number and a symbol.</p>
+          }
           @if(error()){<p role="alert">{{error()}}</p>}
-          <form class="panel" (submit)="$event.preventDefault(); signIn(u.value, p.value)">
+          @if(notice()){<p role="status">{{notice()}}</p>}
+          <form #form class="panel" (submit)="$event.preventDefault(); signIn(u.value, p.value, form)">
             <label>Email<input #u type="email" required autocomplete="username"></label>
-            <label>Password<input #p type="password" required autocomplete="current-password"></label>
-            <button [disabled]="busy()">{{busy() ? 'Signing in...' : 'Sign in'}}</button>
+            <label>Password<input #p type="password" required [attr.autocomplete]="setup() ? 'new-password' : 'current-password'"></label>
+            @if(setup()){
+              <label>Setup key<input name="key" type="password" required minlength="32" maxlength="1024" autocomplete="off"></label>
+            }
+            <button [disabled]="busy()">{{busy() ? 'Please wait...' : setup() ? 'Create administrator' : 'Sign in'}}</button>
           </form>
+          @if(canSetup()){
+            <button class="secondary" [disabled]="busy()" (click)="form.reset(); setup.set(!setup()); error.set('')">
+              {{setup() ? 'Back to sign in' : 'Set up the first administrator'}}
+            </button>
+          }
           <button class="secondary" (click)="preview.set(true)">Try the quotation preview</button>
         }
       </main>
@@ -90,10 +102,18 @@ class App {
   preview = signal(false);
   error = signal('');
   busy = signal(false);
+  canSetup = signal(false);
+  setup = signal(false);
+  notice = signal('');
   menu = computed(() => ['Dashboard', 'Enquiries', 'Customers', 'Products', 'Tally stock', 'Quote preview',
     ...(this.roles().includes('Admin') ? ['Users'] : [])]);
 
   constructor() {
+    if (!token()) {
+      api<{setupAvailable: boolean}>('/health/ready')
+        .then(r => this.canSetup.set(r.setupAvailable))
+        .catch(() => this.notice.set('The ERP database is not ready. Please contact your administrator.'));
+    }
     effect(() => {
       if (token()) untracked(() => this.loadMe());
       else { this.roles.set([]); this.current.set('Dashboard'); }
@@ -109,10 +129,21 @@ class App {
     } catch (e) { this.error.set((e as Error).message); }
   }
 
-  async signIn(email: string, password: string) {
+  async signIn(email: string, password: string, form: HTMLFormElement) {
+    if (this.busy()) return;
     this.busy.set(true);
     this.error.set('');
+    this.notice.set('');
     try {
+      if (this.setup()) {
+        const key = new FormData(form).get('key');
+        await api('/api/auth/setup', 'POST', {email, password, key});
+        form.reset();
+        this.setup.set(false);
+        this.canSetup.set(false);
+        this.notice.set('Administrator created. Remove ERP_BOOTSTRAP_KEY in Azure, then sign in.');
+        return;
+      }
       const result = await api<{accessToken: string}>('/api/auth/login', 'POST', {email, password});
       setToken(result.accessToken);
     } catch (e) { this.error.set((e as Error).message); }

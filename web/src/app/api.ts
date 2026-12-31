@@ -27,6 +27,8 @@ export async function api<T = void>(path: string, method = 'GET', body?: unknown
     throw Error('Your session ended. Sign in again.');
   }
   if (!response.ok) {
+    if (path === '/api/auth/setup' && response.status === 403)
+      throw Error('Invalid or disabled setup key.');
     const problem = await response.json().catch(() => ({}));
     const fields = Object.values(problem.errors ?? {}).flat().join(' ');
     throw Error(fields || problem.error || problem.detail ||

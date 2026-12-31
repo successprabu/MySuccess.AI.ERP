@@ -17,6 +17,16 @@ expect 200 GET /health
 expect 200 GET /openapi/v1.json
 expect 200 GET /scalar/v1
 expect 401 GET /api/customers
+if [[ -n "${ERP_BOOTSTRAP_KEY:-}" ]]; then
+  expect 200 GET /health/ready
+  jq -e '.setupAvailable and .database == "ready"' /tmp/body >/dev/null
+  setup=$(jq -nc --arg email "$ADMIN_EMAIL" --arg password "$ADMIN_PASSWORD" --arg key "$ERP_BOOTSTRAP_KEY" '{email:$email,password:$password,key:$key}')
+  expect 403 POST /api/auth/setup "$(jq -c '.key="invalid"' <<<"$setup")"
+  expect 204 POST /api/auth/setup "$setup"
+  expect 409 POST /api/auth/setup "$setup"
+  expect 200 GET /health/ready
+  jq -e '.setupAvailable == false' /tmp/body >/dev/null
+fi
 expect 401 POST /api/auth/login "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"wrong-password\"}"
 ADMIN=$(login "$ADMIN_EMAIL" "$ADMIN_PASSWORD")
 expect 200 GET /api/auth/me "" "$ADMIN"

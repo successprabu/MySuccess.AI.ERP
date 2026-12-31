@@ -22,8 +22,9 @@ Without a connection string the API still starts and serves `/health` and the sa
 ## Azure SQL
 
 1. Create the database, then run `db/migrate.sql` against it (Azure portal > Query editor). It is safe to run again.
-2. In the App Service, under Environment variables, add the connection string named `Erp` (type SQLAzure), and app settings `Seed__AdminEmail` and `Seed__AdminPassword`.
-3. Restart. Sign in, change the password, then remove `Seed__AdminPassword`.
+2. In the App Service, set the SQLAzure connection string named `ERP`. Add `ERP_BOOTSTRAP_KEY` as an application setting with at least 32 random characters. Keep these values out of GitHub and browser storage.
+3. Restart after applying the migrations. Check `/health/ready` for database and role readiness. A 503 indicates missing configuration, unavailable SQL, pending migrations or missing roles. The existing `/health` endpoint checks process liveness only.
+4. On an empty installation, choose **Set up the first administrator** on the sign-in screen. Enter the key and a separate password. Remove the Azure key after success and sign in. The endpoint refuses further setup after the first user exists. Configuration-based seeding remains available for local tests.
 
 Keep secrets out of the repository. It is public.
 

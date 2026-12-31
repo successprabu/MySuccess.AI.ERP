@@ -30,6 +30,8 @@ builder.Services.AddOpenApi(options => options.AddDocumentTransformer((document,
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("readiness", _ => RateLimitPartition.GetFixedWindowLimiter(
+        "database", _ => new FixedWindowRateLimiterOptions { PermitLimit = 60, Window = TimeSpan.FromMinutes(1) }));
     options.AddPolicy("login", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1) }));
@@ -70,6 +72,29 @@ if (config.GetValue("ApiDocs:Enabled", true))
 
 app.MapGet("/", () => Results.Redirect("/health"));
 app.MapGet("/health", () => Results.Ok(new { Demo.Status, database = hasDatabase ? "configured" : "not configured" }));
+app.MapGet("/health/ready", async Task<IResult> (HttpContext http, CancellationToken ct) =>
+{
+    http.Response.Headers.CacheControl = "no-store";
+    if (!hasDatabase) return Results.Json(new { database = "not configured" }, statusCode: 503);
+    var db = http.RequestServices.GetRequiredService<ErpDb>();
+    try
+    {
+        var pending = await db.Database.GetPendingMigrationsAsync(ct);
+        if (pending.Any()) return Results.Json(new { database = "migration required" }, statusCode: 503);
+        var roles = await db.Roles.Select(r => r.Name).ToListAsync(ct);
+        if (!Roles.All.All(name => roles.Contains(name)))
+            return Results.Json(new { database = "roles missing" }, statusCode: 503);
+        var empty = !await db.Users.AnyAsync(ct);
+        var key = config["ERP_BOOTSTRAP_KEY"];
+        return Results.Ok(new { database = "ready", setupAvailable = empty &&
+            !string.IsNullOrWhiteSpace(key) && key.Length >= 32 });
+    }
+    catch (Exception ex) when (!ct.IsCancellationRequested)
+    {
+        app.Logger.LogWarning("Readiness failed ({Kind})", ex.GetType().Name);
+        return Results.Json(new { database = "unavailable" }, statusCode: 503);
+    }
+}).RequireRateLimiting("readiness");
 app.MapPost("/api/demo/quotation", (Request request) =>
 {
     try { return Results.Ok(Demo.Calculate(request)); }

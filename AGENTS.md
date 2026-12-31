@@ -24,6 +24,8 @@ Start with email → structured enquiry → verified price/stock → approved qu
 
 ## Implemented architecture
 
+- Use /health/ready to check SQL schema and roles. The first administrator can be created once with ERP_BOOTSTRAP_KEY on an empty installation only. Never expose the key in build artifacts, logs or test reports.
+
 - src/Api: ASP.NET Core 10 minimal API, EF Core (SQL Server), ASP.NET Core Identity with bearer tokens, roles Admin, Sales and Viewer, OpenAPI with Scalar at /scalar. No separate Infrastructure project yet.
 - src/Domain: entities, demo quotation and Tally export request and parsing.
 - web/: Angular 20 dashboard and management screens.

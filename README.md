@@ -50,6 +50,10 @@ If the site address changes, update `Cors__Origins__0` on the API. The API addre
 
 Off by default. On the computer that can reach Tally, set `Tally__Enabled=true`, `Tally__Url` (for example `http://localhost:9000`), `Tally__Company`, `Erp__Url` and `Erp__ApiKey`, then `dotnet run --project src/TallyConnector`. On the API set `Tally__ApiKey` to the same random value (32 characters or more). It only exports stock items. It has not been verified against a real Tally company: compare the first sync with Tally's stock summary before relying on it.
 
+## Local Tally ledger and voucher pilot
+
+The standalone read-only prototype lives in [tools/TallyPilot](tools/TallyPilot/README.md). It uses .NET 8, exports XML and JSON to local files, and is independent of the existing stock-sync worker. On the Windows Tally test PC, open the official sample company and run the batch file or the commands in the pilot README. Validate the counts against Tally before integrating it with the ERP; voucher extraction and compilation have not yet been verified. Never commit raw responses or exports and do not expose port 9000 publicly.
+
 ## Checks
 
 `dotnet run --project tests/Checks` runs the domain checks. `tests/smoke.sh` exercises a running API against an empty SQL Server; CI runs both on every branch other than `main`.

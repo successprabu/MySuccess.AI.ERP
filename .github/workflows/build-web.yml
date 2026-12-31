@@ -84,3 +84,26 @@ jobs:
           tree=$(git write-tree --prefix=release/)
           commit=$(git commit-tree "$tree" "${parents[@]}" -m "Deploy ERP UI $GITHUB_SHA")
           git push origin "$commit:refs/heads/hostinger"
+      - name: Confirm Hostinger is serving this release
+        env:
+          SITE: https://insightful-mediumaquamarine-ibis-94.hostingersite.com
+        run: |
+          set -euo pipefail
+          bundle=$(find release -maxdepth 1 -name 'main-*.js' -printf '%f' -quit)
+          test -n "$bundle"
+          for attempt in {1..18}; do
+            check="$GITHUB_SHA-$attempt"
+            if curl -fsS --max-time 8 "$SITE/version.txt?check=$check" -o "$RUNNER_TEMP/live-version" &&
+               cmp -s release/version.txt "$RUNNER_TEMP/live-version" &&
+               curl -fsS --max-time 8 "$SITE/?check=$check" -o "$RUNNER_TEMP/live-index" &&
+               grep -Fq '<erp-root' "$RUNNER_TEMP/live-index" &&
+               grep -Fq "$bundle" "$RUNNER_TEMP/live-index" &&
+               curl -fsS --max-time 10 "$SITE/$bundle" -o "$RUNNER_TEMP/live-js" &&
+               cmp -s "release/$bundle" "$RUNNER_TEMP/live-js"; then
+              echo "Hostinger is serving $GITHUB_SHA"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::Check Hostinger Git auto-deployment for the hostinger branch."
+          exit 1

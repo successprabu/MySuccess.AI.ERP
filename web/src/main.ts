@@ -11,7 +11,7 @@ interface Quote {
 @Component({
   selector: 'erp-root',
   template: `
-    <header><strong>MySuccess / ERP</strong><span>Demo · Tally offline</span></header>
+    <header><strong>MySuccess / ERP</strong><span>Demo � Tally offline</span></header>
     <main>
       <small>SALES &nbsp; / &nbsp; ABC INDUSTRIES</small>
       <h1>Quotation desk</h1>
@@ -20,7 +20,7 @@ interface Quote {
             (input)="quote = undefined; error = ''">
         <label>M10 bolts<input #b [readonly]="busy" type="number" required min="0" max="100000" value="1000"></label>
         <label>M12 nuts<input #n [readonly]="busy" type="number" required min="0" max="100000" value="500"></label>
-        <button [disabled]="busy">{{busy ? 'Checking…' : 'Preview quotation'}}</button>
+        <button [disabled]="busy">{{busy ? 'Checking.' : 'Preview quotation'}}</button>
       </form>
       <div aria-live="polite">
         @if(error){<p role="alert">{{error}}</p>}
@@ -34,7 +34,7 @@ interface Quote {
                 <td [class.warn]="line.shortage > 0">{{line.shortage}}</td><td>{{money.format(line.amount)}}</td></tr>
               }
             </table>
-            <p>Subtotal {{money.format(q.subtotal)}} · Sample tax (18%) {{money.format(q.tax)}}</p>
+            <p>Subtotal {{money.format(q.subtotal)}} � Sample tax (18%) {{money.format(q.tax)}}</p>
             <h2>Total {{money.format(q.total)}}</h2>
           </section>
         }
@@ -53,7 +53,9 @@ class App {
     this.quote = undefined;
     this.error = '';
     try {
-      const response = await fetch('/api/demo/quotation', {
+      const origin = ['localhost', '127.0.0.1'].includes(location.hostname)
+        ? '' : 'https://mysuccesserpapi-hegbf4ckhqd0h0bq.southindia-01.azurewebsites.net';
+      const response = await fetch(origin + '/api/demo/quotation', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({bolts, nuts})
       });
@@ -61,7 +63,7 @@ class App {
       else if (!response.ok) throw Error();
       else this.quote = await response.json();
     } catch {
-      this.error = 'Could not load the quote. Check the local API and try again.';
+      this.error = 'Could not load the quote. Check your connection and try again.';
     } finally { this.busy = false; }
   }
 }

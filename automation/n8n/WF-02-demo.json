@@ -1,0 +1,51 @@
+{
+  "name": "WF-02 | Preview sample quotation",
+  "nodes": [
+    {
+      "id": "36bfca20-87df-44d0-b349-e01df33332f0",
+      "name": "Manual demo",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "3dcf453a-b797-41c5-9042-26892479def6",
+      "name": "Calculate quotation",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        300,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://api:8080/api/demo/quotation",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\"bolts\":1000,\"nuts\":500}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Manual demo": {
+      "main": [
+        [
+          {
+            "node": "Calculate quotation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

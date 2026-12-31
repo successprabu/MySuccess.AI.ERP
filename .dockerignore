@@ -1,0 +1,9 @@
+**
+!src/
+!src/Api/
+!src/Api/**
+!src/Domain/
+!src/Domain/**
+**/obj/
+**/bin/
+**/appsettings.Local.json

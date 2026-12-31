@@ -4,7 +4,7 @@ on:
     branches-ignore: [main]
   pull_request:
 permissions:
-  contents: write # temporary: commits the first EF migration back to the branch
+  contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -22,20 +22,6 @@ jobs:
           dotnet-version: '10.x'
       - run: dotnet build MySuccess.slnx -c Release
       - run: dotnet run --project tests/Checks -c Release --no-build
-      - name: Generate migration if missing
-        if: github.event_name == 'push'
-        run: |
-          [ -d src/Api/Migrations ] && exit 0
-          dotnet tool install --global dotnet-ef --version '10.0.*'
-          export PATH="$PATH:$HOME/.dotnet/tools"
-          dotnet ef migrations add Initial --project src/Api
-          dotnet ef migrations script --idempotent --project src/Api -o db/migrate.sql
-          git config user.name github-actions[bot]
-          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-          git add src/Api/Migrations db/migrate.sql
-          git commit -m "Add initial EF Core migration"
-          git push
-          dotnet build MySuccess.slnx -c Release
       - name: API smoke test on SQL Server
         env:
           ConnectionStrings__Erp: Server=localhost;Database=erp;User Id=sa;Password=Ci-Only-Password-123!;TrustServerCertificate=true

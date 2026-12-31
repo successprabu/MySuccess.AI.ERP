@@ -1,0 +1,36 @@
+$ErrorActionPreference = "Stop"
+SqlLocalDB.exe start MSSQLLocalDB
+if ($LASTEXITCODE -ne 0) { throw "LocalDB required" }
+$mock = Start-Process python -ArgumentList "tests/mock-tally.py" -WindowStyle Hidden -PassThru
+$pilot = $null
+try {
+    Set-Content -LiteralPath company.txt -Value @("Fictional Pilot","19000")
+    $pilot = Start-Process -FilePath (Resolve-Path kit/Api.exe) -ArgumentList "--local-pilot=true" -WorkingDirectory (Resolve-Path kit) -WindowStyle Hidden -PassThru -RedirectStandardInput company.txt -RedirectStandardOutput pilot.log -RedirectStandardError pilot.err
+    $base = 'http://127.0.0.1:5084'
+    for ($i = 0; $i -lt 60; $i++) {
+        if ($pilot.HasExited) { throw "Local pilot exited" }
+        try { if ((Invoke-RestMethod "$base/health/ready").database -eq 'ready') { break } } catch {}
+        Start-Sleep -Seconds 2
+    }
+    if ((Invoke-WebRequest "$base/index.html").Content -notmatch 'erp-root') { throw 'UI missing' }
+    $key = [regex]::Match((Get-Content pilot.log -Raw),'local test only\): ([0-9A-F]+)').Groups[1].Value
+    if (!$key) { throw "Local test setup key missing" }
+    $login = @{email="pilot@example.com";password="Test-$([guid]::NewGuid())aA1!"}
+    Invoke-RestMethod "$base/api/auth/setup" -Method Post -ContentType application/json -Body (($login + @{key=$key}) | ConvertTo-Json)
+    $auth = Invoke-RestMethod "$base/api/auth/login" -Method Post -ContentType application/json -Body ($login | ConvertTo-Json)
+    $headers = @{Authorization="Bearer $($auth.accessToken)"}
+    for ($i=0; $i -lt 30; $i++) {
+        $status = Invoke-RestMethod "$base/api/tally/pilot/status" -Headers $headers
+        if ($status.last -and !$status.stale) { break }
+        Start-Sleep -Seconds 2
+    }
+    if (!$status.last -or $status.stale) { throw 'Worker failed to import' }
+    $stock = Invoke-RestMethod "$base/api/tally/stock" -Headers $headers
+    if ($stock[0].quantity -ne 600) { throw 'Wrong stock' }
+    $buyers = Invoke-RestMethod "$base/api/tally/pilot/masters?kind=Customer&page=0" -Headers $headers
+    if ($buyers.rows[0].row.name -ne 'Buyer') { throw 'Wrong customer' }
+    Write-Output "PASS Windows LocalDB UI and connector import"
+} finally {
+    if ($pilot -and !$pilot.HasExited) { $pilot.Kill($true) }
+    if (!$mock.HasExited) { $mock.Kill() }
+}

@@ -1,6 +1,7 @@
 import { Component, computed, effect, signal, untracked } from '@angular/core';
 import { bootstrapApplication } from '@angular/platform-browser';
 import { api, setToken, token } from './app/api';
+import { TallyPilot } from './app/tally-pilot';
 import { Dashboard } from './app/dashboard';
 import { Enquiries } from './app/enquiries';
 import { Quotations } from './app/quotations';
@@ -33,7 +34,7 @@ const pages: Record<string, Page> = {
 
 @Component({
   selector: 'erp-root',
-  imports: [Dashboard, Enquiries, Quotations, QuotePreview, Records],
+  imports: [TallyPilot, Dashboard, Enquiries, Quotations, QuotePreview, Records],
   template: `
     <header>
       <strong>MySuccess / ERP</strong>
@@ -87,6 +88,7 @@ const pages: Record<string, Page> = {
               @case('Customers'){<erp-records [page]="pages['Customers']" [roles]="roles()" />}
               @case('Products'){<erp-records [page]="pages['Products']" [roles]="roles()" />}
               @case('Tally stock'){<erp-records [page]="pages['Tally stock']" [roles]="roles()" />}
+              @case('Tally sync'){<erp-tally-pilot />}
               @case('Users'){<erp-records [page]="pages['Users']" [roles]="roles()" />}
             }
           }
@@ -107,7 +109,7 @@ class App {
   setup = signal(false);
   notice = signal('');
   menu = computed(() => ['Dashboard', 'Enquiries', 'Quotations', 'Customers', 'Products', 'Tally stock',
-    ...(this.roles().includes('Admin') ? ['Users'] : [])]);
+    ...(this.roles().includes('Admin') ? ['Tally sync', 'Users'] : [])]);
 
   constructor() {
     if (!token()) {

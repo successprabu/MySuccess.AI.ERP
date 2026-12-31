@@ -9,6 +9,7 @@ using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
 var config = builder.Configuration;
+var pilot = args.Contains("--local-pilot=true") ? LocalPilot.Configure(builder) : null;
 var connection = config.GetConnectionString("Erp");
 var hasDatabase = !string.IsNullOrWhiteSpace(connection);
 var origins = config.GetSection("Cors:Origins").Get<string[]>() ?? [];
@@ -70,7 +71,14 @@ if (config.GetValue("ApiDocs:Enabled", true))
     app.MapScalarApiReference(); // /scalar
 }
 
-app.MapGet("/", () => Results.Redirect("/health"));
+if (pilot == null) app.MapGet("/", () => Results.Redirect("/health"));
+else
+{
+    app.UseDefaultFiles();
+    app.UseStaticFiles();
+    app.MapGet("/", () => Results.Redirect("/index.html"));
+    app.Lifetime.ApplicationStarted.Register(() => pilot.Start(app));
+}
 app.MapGet("/health", () => Results.Ok(new { Demo.Status, database = hasDatabase ? "configured" : "not configured" }));
 app.MapGet("/health/ready", async Task<IResult> (HttpContext http, CancellationToken ct) =>
 {

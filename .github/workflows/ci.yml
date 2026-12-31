@@ -44,3 +44,32 @@ jobs:
           node-version: 22
       - run: npm ci --no-audit --no-fund && npm run build
         working-directory: web
+
+      - name: Package isolated Windows x64 pilot
+        run: |
+          dotnet publish src/Api -c Release -r win-x64 --self-contained true -o kit
+          dotnet publish src/TallyConnector -c Release -r win-x64 --self-contained true -o kit/connector
+          mkdir -p kit/wwwroot
+          cp -R web/dist/erp/browser/. kit/wwwroot/
+          cp pilot/* kit/
+          test -s kit/Api.exe && test -s kit/connector/TallyConnector.exe && test -s kit/wwwroot/index.html
+          test -s kit/Start-Pilot.cmd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MySuccess-Tally-Pilot-win-x64
+          path: kit/
+          retention-days: 30
+
+  windows-pilot:
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: MySuccess-Tally-Pilot-win-x64
+          path: kit
+      - name: Start the packaged API, connector and mock XML source with LocalDB
+        shell: pwsh
+        run: ./tests/pilot.ps1

@@ -8,7 +8,7 @@ namespace MySuccess.Domain;
 public record StockItem(string Name, string Unit, decimal Quantity);
 public record StockReport(IReadOnlyList<StockItem> Items, int Skipped);
 
-/// <summary>The only request the connector may send to Tally is this fixed export.</summary>
+/// <summary>Legacy stock export. The pilot uses the fixed master exports.</summary>
 public static partial class TallyXml
 {
     public static string StockRequest(string company) => new XElement("ENVELOPE",

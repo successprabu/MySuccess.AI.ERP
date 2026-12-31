@@ -40,3 +40,26 @@ var sheet = new QuoteSheet("Example", "buyer@example.com", new DateOnly(2099,1,1
     [new("B", "Bolt", "Nos", 1000, 10), new("N", "Nut", "Nos", 500, 15)]);
 Check(sheet.Subtotal == 17500 && sheet.Tax == 3150 && sheet.Total == 20650, "Live quote totals");
 Check(new PricedItem("A", "A", "kg", 0.005m, 1m).Amount == 0.01m, "Round half paise up");
+
+var asOf = new DateOnly(2026,12,31);
+var export = """
+<ENVELOPE><BODY><DATA><COLLECTION>
+<STOCKITEM NAME="Test bolt"><GUID>B</GUID><PARENT>Fasteners</PARENT><BASEUNITS>Nos</BASEUNITS>
+<CLOSINGBALANCE>600 Nos</CLOSINGBALANCE>
+<STANDARDPRICELIST.LIST><DATE>20261201</DATE><RATE>10/Nos</RATE></STANDARDPRICELIST.LIST>
+<STANDARDPRICELIST.LIST><DATE>20270101</DATE><RATE>12/Nos</RATE></STANDARDPRICELIST.LIST>
+<GODOWNDETAILS.LIST><GODOWNNAME>Main</GODOWNNAME><CLOSINGBALANCE>600 Nos</CLOSINGBALANCE></GODOWNDETAILS.LIST>
+</STOCKITEM></COLLECTION></DATA></BODY></ENVELOPE>
+""";
+var item = TallyXml.ReadMasters(export,false,asOf).Single();
+Check(item.Rate == 10 && item.Locations!.Single().Quantity == 600, "Effective rate and warehouse");
+foreach (var bad in new[] { export.Replace("600 Nos","600 kg"), export.Replace("600 Nos",""),
+    export.Replace("600 Nos","600 Nos garbage"), export.Replace("GUID","MISSING"), "<ENVELOPE><LINEERROR>oops</LINEERROR></ENVELOPE>" })
+{
+    try { TallyXml.ReadMasters(bad,false,asOf); throw new Exception("Bad data accepted"); }
+    catch (InvalidDataException) { Check(true, "Incomplete export blocked"); }
+}
+var buyers = TallyXml.ReadMasters("<ENVELOPE><COLLECTION><LEDGER><GUID>c1</GUID><NAME>Test</NAME><ADDRESS>Town</ADDRESS><EMAIL>test@example.com</EMAIL></LEDGER></COLLECTION></ENVELOPE>",true,asOf);
+Check(buyers.Single().Address == "Town", "Customer ledger");
+Check(!TallyXml.ValidRows([item,item],false,asOf),"Duplicate products");
+Check(TallyXml.MasterRequest("A & B",true).Contains("A &amp; B"),"Escape company");

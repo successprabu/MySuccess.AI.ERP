@@ -47,13 +47,43 @@ expect 200 GET /api/customers "" "$VIEWER"
 expect 403 POST /api/customers '{"name":"Nope"}' "$VIEWER"
 expect 403 GET /api/users "" "$VIEWER"
 expect 401 POST /api/tally/stock '{"items":[{"name":"M10","unit":"Nos","quantity":600}]}'
-code=$(curl -sS -o /tmp/body -w '%{http_code}' -X POST "$BASE/api/tally/stock" -H 'Content-Type: application/json' \
-  -H "X-Connector-Key: $CONNECTOR_KEY" -d '{"items":[{"name":"M10","unit":"Nos","quantity":600}]}')
-[ "$code" = 204 ] || { echo "FAIL connector push: $code"; cat /tmp/body; exit 1; }
-echo "PASS connector push"
+sync_batch() {
+  local status
+  status=$(curl -sS -o /tmp/body -w '%{http_code}' -X POST "$BASE/api/tally/sync" -H 'Content-Type: application/json' -H "X-Connector-Key: $CONNECTOR_KEY" -d "$2")
+  [[ "$status" == "$1" ]] || { echo "FAIL sync $status"; cat /tmp/body; exit 1; }
+  echo "PASS sync $1"
+}
+batch=$(jq -nc --arg run "$(cat /proc/sys/kernel/random/uuid)" --arg at "$(date -u +%FT%T.%3NZ)" '{company:"Pilot",run:$run,batch:{company:"Pilot",captured:$at,products:[{key:"b1",name:"Test bolt",group:"Parts",unit:"Nos",quantity:600,rate:12,from:"2026-01-01"}],customers:[{key:"c1",name:"Test buyer",group:"Sundry Debtors",email:"buyer@example.com"}]}}')
+expect 403 GET /api/tally/pilot/status "" "$VIEWER"
+expect 204 POST /api/tally/pilot/request "" "$ADMIN"
+expect 401 POST /api/tally/sync "$batch"
+sync_batch 204 "$batch"
+sync_batch 204 "$batch"
+expect 200 GET /api/tally/pilot/status "" "$ADMIN"
+jq -e '.enabled and (.pending|not) and (.stale|not) and (.history|length)==1' /tmp/body
+for kind in Customer Product; do
+  expect 200 GET "/api/tally/pilot/masters?kind=$kind&page=0" "" "$ADMIN"
+  row=$(jq -r '.rows[0].id' /tmp/body)
+  data=$(jq -c '.rows[0] | {stamp,sku:"TEST-SKU",price:12}' /tmp/body)
+  expect 403 POST "/api/tally/pilot/$row/accept" "$data" "$VIEWER"
+  expect 204 POST "/api/tally/pilot/$row/accept" "$data" "$ADMIN"
+done
+expect 200 GET /api/products "" "$ADMIN"
+jq -e '[.[]|select(.sku=="TEST-SKU" and .price==12)]|length==1' /tmp/body
+expect 200 GET /api/customers "" "$ADMIN"
+jq -e '[.[]|select(.name=="Test buyer")]|length==1' /tmp/body
+resync() {
+ jq -c --arg run "$(cat /proc/sys/kernel/random/uuid)" --arg at "$(date -u +%FT%T.%3NZ)" '.run=$run|.batch.captured=$at' <<<"$batch" | jq -c "$1"
+}
+sync_batch 409 "$(resync '.batch.customers=[]')"
+sync_batch 409 "$(resync '.batch.products[0].quantity=null')"
 expect 200 GET /api/tally/stock "" "$VIEWER"
-jq -e 'length == 1 and .[0].quantity == 600' /tmp/body >/dev/null
-
+jq -e 'length == 1 and .[0].quantity == 600' /tmp/body
+sync_batch 204 "$(resync '.batch.products[0].quantity=590')"
+expect 200 GET /api/tally/stock "" "$VIEWER"
+jq -e 'length == 1 and .[0].quantity == 590' /tmp/body
+expect 200 GET "/api/tally/pilot/masters?kind=Product&page=0" "" "$ADMIN"
+jq -e '.rows[0].review == false and .rows[0].targetId > 0' /tmp/body
 draft=$(jq -nc --argjson id "$ID" '{enquiryId:$id,previousRevision:0,taxPercent:18,validUntil:"2099-01-01"}')
 expect 403 POST /api/quotations/draft "$draft" "$VIEWER"
 expect 200 POST /api/quotations/draft "$draft" "$ADMIN"

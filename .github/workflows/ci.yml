@@ -28,6 +28,7 @@ jobs:
           ConnectionStrings__Erp: Server=localhost;Database=erp;User Id=sa;Password=Ci-Only-Password-123!;TrustServerCertificate=true
           Database__MigrateOnStartup: 'true'
           ERP_BOOTSTRAP_KEY: ci-only-initial-setup-key-0123456789abcdef
+          Tally__Company: Pilot
           Tally__ApiKey: ci-only-connector-key-0123456789abcdef
           ADMIN_EMAIL: admin@example.com
           ADMIN_PASSWORD: Ci-Admin-Password-123!

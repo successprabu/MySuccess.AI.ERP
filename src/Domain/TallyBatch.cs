@@ -1,0 +1,118 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+using System.Xml;
+using System.Xml.Linq;
+
+namespace MySuccess.Domain;
+
+public record LocationStock(string Name, decimal Quantity);
+public record TallyRow(string Key, string Name, string Group, string? Unit = null, decimal? Quantity = null,
+    string? Email = null, string? Phone = null, string? Gstin = null, string? Address = null,
+    decimal? Rate = null, DateOnly? From = null, LocationStock[]? Locations = null);
+public record TallyBatch(string Company, DateTimeOffset Captured, TallyRow[] Products, TallyRow[] Customers);
+public record TallyAttempt(string Company, Guid Run, TallyBatch? Batch, string? Failure);
+
+public static partial class TallyXml
+{
+    public static string MasterRequest(string company, bool customers)
+    {
+        var id = customers ? "MySuccessCustomers" : "MySuccessProducts";
+        var collection = new XElement("COLLECTION", new XAttribute("NAME", id),
+            new XElement("TYPE", customers ? "Ledger" : "StockItem"),
+            new XElement("FETCH", customers
+                ? "GUID,Name,Parent,Email,LedgerMobile,LedgerPhone,PartyGSTIN,Address"
+                : "GUID,Name,Parent,BaseUnits,ClosingBalance,StandardPriceList.*,GodownDetails.*"));
+        if (customers) collection.Add(new XElement("CHILDOF", "Sundry Debtors"), new XElement("BELONGSTO", "Yes"));
+        return new XElement("ENVELOPE",
+            new XElement("HEADER", new XElement("VERSION", 1), new XElement("TALLYREQUEST", "Export"),
+                new XElement("TYPE", "Collection"), new XElement("ID", id)),
+            new XElement("BODY", new XElement("DESC",
+                new XElement("STATICVARIABLES", new XElement("SVEXPORTFORMAT", "$$SysName:XML"),
+                    new XElement("SVCURRENTCOMPANY", company)),
+                new XElement("TDL", new XElement("TDLMESSAGE", collection))))).ToString(SaveOptions.DisableFormatting);
+    }
+
+    private static decimal Balance(string? value, string unit)
+    {
+        var m = Regex.Match(value?.Trim() ?? "", @"^(-?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,2}(?:,[0-9]{2})+,[0-9]{3})(?:\.[0-9]{1,3})?)(?:\s+(.+))?$",
+            RegexOptions.None, TimeSpan.FromMilliseconds(250));
+        if (!m.Success || (m.Groups[2].Success && !unit.Equals(m.Groups[2].Value, StringComparison.OrdinalIgnoreCase))
+            || !decimal.TryParse(m.Groups[1].Value, NumberStyles.Number, CultureInfo.InvariantCulture, out var quantity))
+            throw new InvalidDataException("Invalid quantity or unit");
+        return quantity;
+    }
+
+    public static TallyRow[] ReadMasters(string xml, bool customers, DateOnly today)
+    {
+        using var reader = XmlReader.Create(new StringReader(ControlReference().Replace(xml, "")),
+            new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 16000000 });
+        var doc = XDocument.Load(reader);
+        if (doc.Root?.Name != "ENVELOPE" || doc.Descendants("LINEERROR").Any() ||
+            doc.Descendants("STATUS").Any(x => x.Value.Trim() == "0") || !doc.Descendants("COLLECTION").Any())
+            throw new InvalidDataException("Export failed");
+        var rows = new List<TallyRow>();
+        foreach (var node in doc.Descendants(customers ? "LEDGER" : "STOCKITEM"))
+        {
+            string? Get(string name) => node.Element(name)?.Value.Trim();
+            var key = Get("GUID") ?? throw new InvalidDataException("Missing GUID");
+            var name = node.Attribute("NAME")?.Value.Trim() ?? Get("NAME") ?? "";
+            var group = Get("PARENT") ?? "";
+            if (customers)
+            {
+                rows.Add(new(key, name, group, Email: Get("EMAIL"), Phone: Get("LEDGERMOBILE") ?? Get("LEDGERPHONE"),
+                    Gstin: Get("PARTYGSTIN"), Address: string.Join(", ", node.Descendants("ADDRESS").Select(x => x.Value.Trim()))));
+                continue;
+            }
+            var unit = Get("BASEUNITS") ?? throw new InvalidDataException("Missing unit");
+            var qty = Balance(Get("CLOSINGBALANCE"), unit);
+            // A standard selling rate is a candidate only. Never substitute cost or a future price.
+            var prices = new List<(DateOnly Date, decimal Amount)>();
+            foreach (var p in node.Elements("STANDARDPRICELIST.LIST"))
+            {
+                if (!DateOnly.TryParseExact(p.Element("DATE")?.Value, "yyyyMMdd", CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var date)) throw new InvalidDataException("Unverified price date");
+                if (date > today) continue;
+                var parts = (p.Element("RATE")?.Value ?? "").Split('/', StringSplitOptions.TrimEntries);
+                if (parts.Length > 2 || (parts.Length == 2 && parts[1] != unit) ||
+                    !decimal.TryParse(parts[0], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var rate))
+                    throw new InvalidDataException("Unverified price");
+                prices.Add((date, rate));
+            }
+            var last = prices.OrderByDescending(x => x.Date).FirstOrDefault();
+            if (prices.Count(x => x.Date == last.Date) > 1) throw new InvalidDataException("Ambiguous price");
+            var locations = node.Elements("GODOWNDETAILS.LIST").Select(x => new LocationStock(
+                x.Element("GODOWNNAME")?.Value.Trim() ?? "", Balance(x.Element("CLOSINGBALANCE")?.Value, unit))).ToArray();
+            rows.Add(new(key, name, group, unit, qty, Rate: prices.Count == 0 ? null : last.Amount,
+                From: prices.Count == 0 ? null : last.Date, Locations: locations));
+        }
+        if (!ValidRows(rows.ToArray(), customers, today)) throw new InvalidDataException("Invalid or duplicate records");
+        return rows.ToArray();
+    }
+
+    public static bool ValidRows(TallyRow[]? rows, bool customers, DateOnly today)
+    {
+        static bool Text(string? s, int max) => !string.IsNullOrWhiteSpace(s) && s.Length <= max && s.Trim() == s;
+        static bool Qty(decimal? q) => q is > -1_000_000_000_000m and < 1_000_000_000_000m && decimal.Round(q.Value, 3) == q;
+        if (rows == null || rows.Length > 20000 || (!customers && rows.Length == 0)) return false;
+        var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var r in rows)
+        {
+            if (r == null || !Text(r.Key, 100) || !Text(r.Name, 200) || !keys.Add(r.Key) || !names.Add(r.Name)
+                || r.Group == null || r.Group.Length > 200 || r.Address?.Length > 1500 || r.Phone?.Length > 30 ||
+                r.Gstin?.Length > 15 || r.Email?.Length > 200) return false;
+            if (customers)
+            {
+                if (r.Unit != null || r.Quantity != null || r.Rate != null || r.From != null || r.Locations != null) return false;
+                continue;
+            }
+            if (!Text(r.Unit, 20) || !Qty(r.Quantity) || (r.Rate == null) != (r.From == null) || r.From > today ||
+                r.Rate is decimal rate && (rate <= 0 || rate > 1000000000 || decimal.Round(rate, 2) != rate)) return false;
+            if (r.Locations is { Length: > 0 } loc &&
+                (loc.Length > 500 || loc.Any(x => x == null || !Text(x.Name, 200) || !Qty(x.Quantity)) ||
+                 loc.Select(x => x.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != loc.Length ||
+                 loc.Sum(x => x.Quantity) != r.Quantity)) return false;
+        }
+        return true;
+    }
+}

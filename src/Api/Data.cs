@@ -13,6 +13,7 @@ public class AppUser : IdentityUser<Guid>
 
 public class ErpDb(DbContextOptions<ErpDb> options) : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>(options)
 {
+    public DbSet<TallyEntry> TallyEntries => Set<TallyEntry>();
     public DbSet<QuoteRevision> QuoteRevisions => Set<QuoteRevision>();
     public DbSet<Customer> Customers => Set<Customer>();
     public DbSet<Product> Products => Set<Product>();
@@ -28,6 +29,15 @@ public class ErpDb(DbContextOptions<ErpDb> options) : IdentityDbContext<AppUser,
     protected override void OnModelCreating(ModelBuilder model)
     {
         base.OnModelCreating(model);
+        model.Entity<TallyEntry>(e =>
+        {
+            e.Property(x => x.Kind).HasMaxLength(16);
+            e.Property(x => x.SourceKey).HasMaxLength(100);
+            e.Property(x => x.Payload).HasColumnType("nvarchar(max)").HasMaxLength(-1);
+            e.Property(x => x.Accepted).HasColumnType("nvarchar(max)").HasMaxLength(-1);
+            e.HasIndex(x => new { x.CompanyId, x.Kind, x.SourceKey }).IsUnique();
+            e.HasIndex(x => new { x.CompanyId, x.Kind, x.TargetId }).IsUnique().HasFilter("[TargetId] IS NOT NULL");
+        });
         model.Entity<QuoteRevision>(q =>
         {
             q.Property(x => x.Snapshot).HasColumnType("nvarchar(max)").HasMaxLength(-1);

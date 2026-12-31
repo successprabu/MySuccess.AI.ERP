@@ -237,6 +237,23 @@ namespace Api.Migrations
                     b.ToTable("AspNetUsers", (string)null);
                 });
 
+            modelBuilder.Entity("MySuccess.Api.TallyEntry", b =>
+                {
+                    b.Property<int>("Id").ValueGeneratedOnAdd().HasColumnType("int");
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+                    b.Property<Guid>("CompanyId").HasColumnType("uniqueidentifier");
+                    b.Property<string>("Kind").IsRequired().HasMaxLength(16).HasColumnType("nvarchar(16)");
+                    b.Property<string>("SourceKey").IsRequired().HasMaxLength(100).HasColumnType("nvarchar(100)");
+                    b.Property<string>("Payload").IsRequired().HasMaxLength(-1).HasColumnType("nvarchar(max)");
+                    b.Property<string>("Accepted").HasMaxLength(-1).HasColumnType("nvarchar(max)");
+                    b.Property<DateTime>("Stamp").HasColumnType("datetime2");
+                    b.Property<int?>("TargetId").HasColumnType("int");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "Kind", "SourceKey").IsUnique();
+                    b.HasIndex("CompanyId", "Kind", "TargetId").IsUnique().HasFilter("[TargetId] IS NOT NULL");
+                    b.ToTable("TallyEntries");
+                });
+
             modelBuilder.Entity("MySuccess.Domain.Customer", b =>
                 {
                     b.Property<int>("Id")

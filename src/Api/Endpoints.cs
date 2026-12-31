@@ -22,6 +22,7 @@ public static class Endpoints
 {
     public static void MapErp(this IEndpointRouteBuilder app)
     {
+        app.MapTallyPilot();
         var api = app.MapGroup("/api").RequireAuthorization();
 
         api.MapQuotations();
@@ -141,6 +142,8 @@ public static class Endpoints
             if (key is not { Length: >= 32 } || !CryptographicOperations.FixedTimeEquals(
                     Encoding.UTF8.GetBytes(request.Headers["X-Connector-Key"].ToString()), Encoding.UTF8.GetBytes(key)))
                 return Results.Unauthorized();
+            if (!string.IsNullOrWhiteSpace(config["Tally:Company"]))
+                return Results.Conflict(new { error = "Use the full Tally sync endpoint." });
             if (input.Items.Any(x => string.IsNullOrWhiteSpace(x.Name) || x.Name.Length > 450 ||
                                      string.IsNullOrWhiteSpace(x.Unit) || x.Unit.Length > 450))
                 return Results.BadRequest(new { error = "Invalid stock item." });

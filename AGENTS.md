@@ -32,10 +32,12 @@ Start with email → structured enquiry → verified price/stock → approved qu
 - Every business query filters by the CompanyId taken from the signed-in user. Keep new queries the same way.
 - Only Admin changes products and prices. Sales and Admin change customers and enquiries. Viewer reads.
 - Migrations run at startup only when Database:MigrateOnStartup is true. Never enable it for live data without authorization. Regenerate db/migrate.sql with each new migration.
-- TallyConnector sends one fixed stock export request and posts results to /api/tally/stock. No Tally writes.
+- Phase 4 is a test-only Windows pilot. Read docs/tally-pilot.md and pilot/README.txt. CI packages the local UI, API and worker for Windows x64. Use the second PC, a fictional company and LocalDB before any client rollout. The --local-pilot=true switch is reserved for this kit. Never pass it to hosted environments.
+- The connector defaults to disabled. Enabled previews read local XML only. The two fixed export collections request stock items and Sundry Debtors. A full sync uses /api/tally/sync. Never use the legacy stock endpoint alongside the master connector. Keep company scope server-bound. TallyEntries tracks source keys, mappings, approvals, runs and last state. Reject partial, duplicate, stale or mismatched snapshots. Never infer a missing price or stock value.
+- Admin reviews mapped changes, new SKUs and selling prices before ERP application. No Tally writes. Stock is observational, never a reservation. Warehouse breakdown and effective standard rates depend on actual XML availability. No automatic pricing, stock promises or customer sending. Test live Tally fields, custom groups, prices and warehouse reports separately.
 - Phase 3 adds the Quotations screen, /api/quotations endpoints and QuoteRevisions. Only Admin and Sales may draft and review. Viewer can read and download current approved PDFs. Every change creates a new price and recipient snapshot. Preserve revision numbers, UTC actor records, serializable transitions and replay protection. Quoted means internally approved, never sent. Check the exact revision, recipient, expiry and prices again before any future delivery.
 - The operator explicitly enters one aggregate tax percentage. The API rounds each item and then overall tax to paise, midpoint away from zero. No automatic GST decisions. The pilot PDF currently needs printable ASCII data. Availability and delivery are unconfirmed. Do not promise stock from this quote.
-- Still pending: effective-dated pricing, verified Tally item mapping and freshness, outbound queue, automated email, full audit ledger, purchase orders, dispatch, invoices and collections.
+- Still pending: client-verified price lists and warehouse mappings, automated reconciliation of deletions, outbound queue, automated email, full audit ledger, purchase orders, dispatch, invoices and collections.
 
 ## Deployment and verification
 

@@ -48,8 +48,10 @@ If the site address changes, update `Cors__Origins__0` on the API. The API addre
 
 ## Tally connector
 
-Off by default. On the computer that can reach Tally, set `Tally__Enabled=true`, `Tally__Url` (for example `http://localhost:9000`), `Tally__Company`, `Erp__Url` and `Erp__ApiKey`, then `dotnet run --project src/TallyConnector`. On the API set `Tally__ApiKey` to the same random value (32 characters or more). It only exports stock items. It has not been verified against a real Tally company: compare the first sync with Tally's stock summary before relying on it.
+Phase 4 is an isolated, read-only pilot. Download the Windows x64 artifact from a successful CI run, extract it and follow [the second-PC checklist](pilot/README.txt). Use a fictional company and SQL Server Express LocalDB. Run Start-Pilot.cmd and open http://127.0.0.1:5084/index.html. The live website is separate. The Admin-only Tally sync page shows staged records, sync history, retry requests and mappings. No changes are sent to Tally.
+
+See [Tally pilot operations](docs/tally-pilot.md) for the source configuration, field limitations and acceptance tests. A real installation and company-specific mapping still require validation.
 
 ## Checks
 
-`dotnet run --project tests/Checks` runs the domain checks. `tests/smoke.sh` exercises a running API against an empty SQL Server; CI runs both on every branch other than `main`.
+`dotnet run --project tests/Checks` runs the domain checks. `tests/smoke.sh` exercises a running API against an empty SQL Server; CI runs both on feature branches and pull requests.

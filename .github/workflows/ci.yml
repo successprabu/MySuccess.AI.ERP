@@ -1,0 +1,45 @@
+name: CI
+on:
+  push:
+    branches-ignore: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      sql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: Y
+          MSSQL_SA_PASSWORD: Ci-Only-Password-123!
+        ports: ['1433:1433']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.x'
+      - run: dotnet build MySuccess.slnx -c Release
+      - run: dotnet run --project tests/Checks -c Release --no-build
+      - name: API smoke test on SQL Server
+        env:
+          ConnectionStrings__Erp: Server=localhost;Database=erp;User Id=sa;Password=Ci-Only-Password-123!;TrustServerCertificate=true
+          Database__MigrateOnStartup: 'true'
+          Seed__AdminEmail: admin@example.com
+          Seed__AdminPassword: Ci-Admin-Password-123!
+          Tally__ApiKey: ci-only-connector-key-0123456789abcdef
+          ADMIN_EMAIL: admin@example.com
+          ADMIN_PASSWORD: Ci-Admin-Password-123!
+          CONNECTOR_KEY: ci-only-connector-key-0123456789abcdef
+        run: |
+          for i in $(seq 60); do (echo > /dev/tcp/127.0.0.1/1433) 2>/dev/null && break; sleep 2; done
+          sleep 15
+          dotnet run --project src/Api -c Release --no-build --no-launch-profile --urls http://127.0.0.1:5080 > api.log 2>&1 &
+          for i in $(seq 60); do curl -sf http://127.0.0.1:5080/health && break; sleep 2; done
+          bash tests/smoke.sh || { cat api.log; exit 1; }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund && npm run build
+        working-directory: web

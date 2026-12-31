@@ -1,70 +1,124 @@
-import { Component } from '@angular/core';
+import { Component, computed, effect, signal, untracked } from '@angular/core';
 import { bootstrapApplication } from '@angular/platform-browser';
+import { api, setToken, token } from './app/api';
+import { Dashboard } from './app/dashboard';
+import { Enquiries } from './app/enquiries';
+import { QuotePreview } from './app/quote-preview';
+import { Page, Records } from './app/records';
 
-interface Quote {
-  subtotal: number;
-  tax: number;
-  total: number;
-  lines: {sku: string; ordered: number; canPack: number; shortage: number; amount: number}[];
-}
+const pages: Record<string, Page> = {
+  Customers: {title: 'Customers', path: '/api/customers', editable: true, writers: ['Admin', 'Sales'], fields: [
+    {key: 'name', label: 'Name', required: true},
+    {key: 'email', label: 'Email', type: 'email'},
+    {key: 'phone', label: 'Phone'},
+    {key: 'gstin', label: 'GSTIN'},
+    {key: 'isActive', label: 'Active', type: 'checkbox'}]},
+  Products: {title: 'Products', path: '/api/products', editable: true, writers: ['Admin'], fields: [
+    {key: 'sku', label: 'SKU', required: true},
+    {key: 'name', label: 'Name', required: true},
+    {key: 'unit', label: 'Unit', required: true},
+    {key: 'price', label: 'Price (INR)', type: 'number', required: true, money: true},
+    {key: 'isActive', label: 'Active', type: 'checkbox'}]},
+  'Tally stock': {title: 'Tally stock (read-only)', path: '/api/tally/stock', readonly: true, writers: [], fields: [
+    {key: 'name', label: 'Item'},
+    {key: 'quantity', label: 'Quantity'},
+    {key: 'unit', label: 'Unit'},
+    {key: 'syncedAtUtc', label: 'Synced (IST)'}]},
+  Users: {title: 'Users', path: '/api/users', writers: ['Admin'], fields: [
+    {key: 'email', label: 'Email', type: 'email', required: true},
+    {key: 'password', label: 'Temporary password', type: 'password', required: true},
+    {key: 'role', label: 'Role', type: 'select', options: ['Sales', 'Viewer', 'Admin']}]}
+};
 
 @Component({
   selector: 'erp-root',
+  imports: [Dashboard, Enquiries, QuotePreview, Records],
   template: `
-    <header><strong>MySuccess / ERP</strong><span>Demo / Tally offline</span></header>
-    <main>
-      <small>SALES &nbsp; / &nbsp; ABC INDUSTRIES</small>
-      <h1>Quotation desk</h1>
-      <p>Check prices and packing capacity using sample stock. Nothing is saved or sent.</p>
-      <form (submit)="$event.preventDefault(); calculate(b.valueAsNumber, n.valueAsNumber)"
-            (input)="quote = undefined; error = ''">
-        <label>M10 bolts<input #b [readonly]="busy" type="number" required min="0" max="100000" value="1000"></label>
-        <label>M12 nuts<input #n [readonly]="busy" type="number" required min="0" max="100000" value="500"></label>
-        <button [disabled]="busy">{{busy ? 'Checking...' : 'Preview quotation'}}</button>
-      </form>
-      <div aria-live="polite">
-        @if(error){<p role="alert">{{error}}</p>}
-        @if(quote; as q){
-          <section>
-            <small>PACKING ESTIMATE</small>
-            <table>
-              <tr><th>Item</th><th>Qty</th><th>Can pack</th><th>Short</th><th>Value</th></tr>
-              @for(line of q.lines; track line.sku){
-                <tr><td>{{line.sku}}</td><td>{{line.ordered}}</td><td>{{line.canPack}}</td>
-                <td [class.warn]="line.shortage > 0">{{line.shortage}}</td><td>{{money.format(line.amount)}}</td></tr>
-              }
-            </table>
-            <p>Subtotal {{money.format(q.subtotal)}} / Sample tax (18%) {{money.format(q.tax)}}</p>
-            <h2>Total {{money.format(q.total)}}</h2>
-          </section>
+    <header>
+      <strong>MySuccess / ERP</strong>
+      @if(token()){
+        <span>{{email()}} ({{roles().join(', ')}})</span>
+        <button class="secondary" (click)="signOut()">Sign out</button>
+      }
+    </header>
+    @if(!token()){
+      <main class="narrow">
+        @if(preview()){
+          <erp-quote-preview />
+          <button class="secondary" (click)="preview.set(false)">Back to sign in</button>
+        } @else {
+          <h1>Sign in</h1>
+          @if(error()){<p role="alert">{{error()}}</p>}
+          <form class="panel" (submit)="$event.preventDefault(); signIn(u.value, p.value)">
+            <label>Email<input #u type="email" required autocomplete="username"></label>
+            <label>Password<input #p type="password" required autocomplete="current-password"></label>
+            <button [disabled]="busy()">{{busy() ? 'Signing in...' : 'Sign in'}}</button>
+          </form>
+          <button class="secondary" (click)="preview.set(true)">Try the quotation preview</button>
         }
+      </main>
+    } @else {
+      <div class="shell">
+        <nav aria-label="Main">
+          @for(item of menu(); track item){
+            <button [class.active]="item === current()" (click)="current.set(item)">{{item}}</button>
+          }
+        </nav>
+        <main>
+          @if(error()){<p role="alert">{{error()}}</p>}
+          @if(roles().length){
+            @switch(current()){
+              @case('Dashboard'){<erp-dashboard />}
+              @case('Enquiries'){<erp-enquiries [roles]="roles()" />}
+              @case('Quote preview'){<erp-quote-preview />}
+              @case('Customers'){<erp-records [page]="pages['Customers']" [roles]="roles()" />}
+              @case('Products'){<erp-records [page]="pages['Products']" [roles]="roles()" />}
+              @case('Tally stock'){<erp-records [page]="pages['Tally stock']" [roles]="roles()" />}
+              @case('Users'){<erp-records [page]="pages['Users']" [roles]="roles()" />}
+            }
+          }
+        </main>
       </div>
-    </main>`
+    }`
 })
 class App {
-  quote?: Quote;
-  error = '';
-  busy = false;
-  money = new Intl.NumberFormat('en-IN', {style:'currency', currency:'INR'});
+  pages = pages;
+  token = token;
+  email = signal('');
+  roles = signal<string[]>([]);
+  current = signal('Dashboard');
+  preview = signal(false);
+  error = signal('');
+  busy = signal(false);
+  menu = computed(() => ['Dashboard', 'Enquiries', 'Customers', 'Products', 'Tally stock', 'Quote preview',
+    ...(this.roles().includes('Admin') ? ['Users'] : [])]);
 
-  async calculate(bolts: number, nuts: number) {
-    if (this.busy) return;
-    this.busy = true;
-    this.quote = undefined;
-    this.error = '';
-    try {
-      const origin = ['localhost', '127.0.0.1'].includes(location.hostname)
-        ? '' : 'https://mysuccesserpapi-hegbf4ckhqd0h0bq.southindia-01.azurewebsites.net';
-      const response = await fetch(origin + '/api/demo/quotation', {
-        method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({bolts, nuts})
-      });
-      if (response.status === 400) this.error = 'Enter at least one unit.';
-      else if (!response.ok) throw Error();
-      else this.quote = await response.json();
-    } catch {
-      this.error = 'Could not load the quote. Check your connection and try again.';
-    } finally { this.busy = false; }
+  constructor() {
+    effect(() => {
+      if (token()) untracked(() => this.loadMe());
+      else { this.roles.set([]); this.current.set('Dashboard'); }
+    });
   }
+
+  async loadMe() {
+    try {
+      const me = await api<{email: string; roles: string[]}>('/api/auth/me');
+      this.email.set(me.email);
+      this.roles.set(me.roles);
+      this.error.set('');
+    } catch (e) { this.error.set((e as Error).message); }
+  }
+
+  async signIn(email: string, password: string) {
+    this.busy.set(true);
+    this.error.set('');
+    try {
+      const result = await api<{accessToken: string}>('/api/auth/login', 'POST', {email, password});
+      setToken(result.accessToken);
+    } catch (e) { this.error.set((e as Error).message); }
+    finally { this.busy.set(false); }
+  }
+
+  signOut() { setToken(''); this.error.set(''); }
 }
 bootstrapApplication(App).catch(console.error);

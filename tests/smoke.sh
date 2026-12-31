@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# End-to-end check of a running API against a real, empty SQL Server database.
+set -euo pipefail
+BASE=${BASE:-http://127.0.0.1:5080}
+: "${ADMIN_EMAIL:?}" "${ADMIN_PASSWORD:?}" "${CONNECTOR_KEY:?}"
+
+expect() { # expected-status method path [json] [token]
+  local code
+  code=$(curl -sS -o /tmp/body -w '%{http_code}' -X "$2" "$BASE$3" -H 'Content-Type: application/json' \
+    ${4:+-d "$4"} ${5:+-H "Authorization: Bearer $5"})
+  [ "$code" = "$1" ] || { echo "FAIL $2 $3: got $code, wanted $1"; cat /tmp/body; exit 1; }
+  echo "PASS $1 $2 $3"
+}
+login() { expect 200 POST /api/auth/login "{\"email\":\"$1\",\"password\":\"$2\"}" >/dev/null; jq -r .accessToken /tmp/body; }
+
+expect 200 GET /health
+expect 200 GET /openapi/v1.json
+expect 200 GET /scalar/v1
+expect 401 GET /api/customers
+expect 401 POST /api/auth/login "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"wrong-password\"}"
+ADMIN=$(login "$ADMIN_EMAIL" "$ADMIN_PASSWORD")
+expect 200 GET /api/auth/me "" "$ADMIN"
+expect 201 POST /api/customers '{"name":"ABC Industries"}' "$ADMIN"; CUSTOMER=$(jq .id /tmp/body)
+expect 400 POST /api/customers '{"name":""}' "$ADMIN"
+expect 201 POST /api/products '{"sku":"M10","name":"M10 bolt","unit":"Nos","price":10}' "$ADMIN"; PRODUCT=$(jq .id /tmp/body)
+expect 409 POST /api/products '{"sku":"M10","name":"Duplicate","unit":"Nos","price":1}' "$ADMIN"
+ENQUIRY="{\"customerId\":$CUSTOMER,\"source\":\"email\",\"eventId\":\"demo-01\",\"lines\":[{\"productId\":$PRODUCT,\"quantity\":1000}]}"
+expect 201 POST /api/enquiries "$ENQUIRY" "$ADMIN"; ID=$(jq .id /tmp/body)
+expect 409 POST /api/enquiries "$ENQUIRY" "$ADMIN"
+expect 204 PUT "/api/enquiries/$ID/status" '{"status":"Open"}' "$ADMIN"
+expect 200 GET /api/enquiries "" "$ADMIN"
+expect 200 GET /api/dashboard "" "$ADMIN"
+expect 204 POST /api/users '{"email":"viewer@example.com","password":"Viewer-Test-123!","role":"Viewer"}' "$ADMIN"
+expect 200 GET /api/users "" "$ADMIN"
+VIEWER=$(login viewer@example.com 'Viewer-Test-123!')
+expect 200 GET /api/customers "" "$VIEWER"
+expect 403 POST /api/customers '{"name":"Nope"}' "$VIEWER"
+expect 403 GET /api/users "" "$VIEWER"
+expect 401 POST /api/tally/stock '{"items":[{"name":"M10","unit":"Nos","quantity":600}]}'
+code=$(curl -sS -o /tmp/body -w '%{http_code}' -X POST "$BASE/api/tally/stock" -H 'Content-Type: application/json' \
+  -H "X-Connector-Key: $CONNECTOR_KEY" -d '{"items":[{"name":"M10","unit":"Nos","quantity":600}]}')
+[ "$code" = 204 ] || { echo "FAIL connector push: $code"; cat /tmp/body; exit 1; }
+echo "PASS connector push"
+expect 200 GET /api/tally/stock "" "$VIEWER"
+jq -e 'length == 1 and .[0].quantity == 600' /tmp/body >/dev/null

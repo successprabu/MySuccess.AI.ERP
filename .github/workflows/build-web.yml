@@ -9,6 +9,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      FTP_HOST: ${{ secrets.HOSTINGER_FTP_HOST }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -16,7 +18,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
         working-directory: web
       - run: npm run build
         working-directory: web
@@ -25,3 +27,18 @@ jobs:
           name: erp-hostinger
           path: web/dist/erp/browser/
           if-no-files-found: error
+      # Runs only after the FTP secrets are added to the repository.
+      - name: Deploy to Hostinger over FTPS
+        if: github.ref == 'refs/heads/main' && env.FTP_HOST != ''
+        env:
+          FTP_HOST: ${{ secrets.HOSTINGER_FTP_HOST }}
+          FTP_USER: ${{ secrets.HOSTINGER_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.HOSTINGER_FTP_PASSWORD }}
+          FTP_DIR: ${{ vars.HOSTINGER_FTP_DIR || 'public_html' }}
+        working-directory: web/dist/erp/browser
+        run: |
+          # index.html goes last so it never points at files that are not there yet.
+          { find . -type f ! -name index.html -printf '%P\n'; echo index.html; } | while read -r file; do
+            curl --fail --silent --show-error --ssl-reqd --ftp-create-dirs --retry 3 \
+              --user "$FTP_USER:$FTP_PASSWORD" -T "$file" "ftp://$FTP_HOST/$FTP_DIR/$file"
+          done

@@ -1,0 +1,195 @@
+using System.ComponentModel.DataAnnotations;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using MySuccess.Domain;
+
+namespace MySuccess.Api;
+
+public record CustomerRequest([Required, StringLength(200)] string Name, [EmailAddress, StringLength(200)] string? Email,
+    [StringLength(30)] string? Phone, [StringLength(15)] string? Gstin, bool IsActive = true);
+public record ProductRequest([Required, StringLength(64)] string Sku, [Required, StringLength(200)] string Name,
+    [Required, StringLength(20)] string Unit, [Range(0, 1_000_000_000)] decimal Price, bool IsActive = true);
+public record EnquiryLineRequest(int ProductId, [Range(0.001, 1_000_000_000)] decimal Quantity);
+public record EnquiryRequest(int CustomerId, [Required, StringLength(64)] string Source, [StringLength(200)] string? EventId,
+    DateOnly? RequiredBy, [StringLength(2000)] string? Notes, [Required, MinLength(1), MaxLength(100)] EnquiryLineRequest[] Lines);
+public record StatusRequest(EnquiryStatus Status);
+public record StockRequest([Required, MinLength(1), MaxLength(20000)] StockItem[] Items);
+
+public static class Endpoints
+{
+    public static void MapErp(this IEndpointRouteBuilder app)
+    {
+        var api = app.MapGroup("/api").RequireAuthorization();
+
+        api.MapGet("/customers", (string? q, ClaimsPrincipal user, ErpDb db) =>
+        {
+            var company = user.CompanyId();
+            return db.Customers.Where(x => x.CompanyId == company && (q == null || x.Name.Contains(q)))
+                .OrderBy(x => x.Name).Take(500).ToListAsync();
+        });
+        api.MapPost("/customers", (CustomerRequest input, ClaimsPrincipal user, ErpDb db) =>
+        {
+            var customer = new Customer { CompanyId = user.CompanyId(), Name = input.Name };
+            Apply(customer, input);
+            db.Add(customer);
+            return Save(db, () => Results.Created($"/api/customers/{customer.Id}", customer));
+        }).RequireAuthorization(p => p.RequireRole(Roles.Admin, Roles.Sales));
+        api.MapPut("/customers/{id:int}", async (int id, CustomerRequest input, ClaimsPrincipal user, ErpDb db) =>
+        {
+            var company = user.CompanyId();
+            var customer = await db.Customers.SingleOrDefaultAsync(x => x.Id == id && x.CompanyId == company);
+            if (customer is null) return Results.NotFound();
+            Apply(customer, input);
+            return await Save(db, () => Results.Ok(customer));
+        }).RequireAuthorization(p => p.RequireRole(Roles.Admin, Roles.Sales));
+
+        api.MapGet("/products", (string? q, ClaimsPrincipal user, ErpDb db) =>
+        {
+            var company = user.CompanyId();
+            return db.Products.Where(x => x.CompanyId == company && (q == null || x.Name.Contains(q) || x.Sku.Contains(q)))
+                .OrderBy(x => x.Sku).Take(500).ToListAsync();
+        });
+        // Prices are the approved price list, so only administrators may change products.
+        api.MapPost("/products", (ProductRequest input, ClaimsPrincipal user, ErpDb db) =>
+        {
+            var product = new Product { CompanyId = user.CompanyId(), Sku = input.Sku, Name = input.Name, Unit = input.Unit };
+            Apply(product, input);
+            db.Add(product);
+            return Save(db, () => Results.Created($"/api/products/{product.Id}", product));
+        }).RequireAuthorization(p => p.RequireRole(Roles.Admin));
+        api.MapPut("/products/{id:int}", async (int id, ProductRequest input, ClaimsPrincipal user, ErpDb db) =>
+        {
+            var company = user.CompanyId();
+            var product = await db.Products.SingleOrDefaultAsync(x => x.Id == id && x.CompanyId == company);
+            if (product is null) return Results.NotFound();
+            Apply(product, input);
+            return await Save(db, () => Results.Ok(product));
+        }).RequireAuthorization(p => p.RequireRole(Roles.Admin));
+
+        api.MapGet("/enquiries", (ClaimsPrincipal user, ErpDb db) =>
+        {
+            var company = user.CompanyId();
+            return db.Enquiries.Where(x => x.CompanyId == company)
+                .OrderByDescending(x => x.Id).Take(200).Select(Summary).ToListAsync();
+        });
+        api.MapPost("/enquiries", async (EnquiryRequest input, ClaimsPrincipal user, ErpDb db) =>
+        {
+            var company = user.CompanyId();
+            var ids = input.Lines.Select(x => x.ProductId).Distinct().ToArray();
+            // Customer and products must belong to the caller's company.
+            if (!await db.Customers.AnyAsync(x => x.Id == input.CustomerId && x.CompanyId == company && x.IsActive) ||
+                await db.Products.CountAsync(x => ids.Contains(x.Id) && x.CompanyId == company && x.IsActive) != ids.Length)
+                return Results.BadRequest(new { error = "Unknown or inactive customer or product." });
+            var enquiry = new Enquiry
+            {
+                CompanyId = company,
+                CustomerId = input.CustomerId,
+                Source = input.Source,
+                EventId = string.IsNullOrWhiteSpace(input.EventId) ? Guid.NewGuid().ToString("N") : input.EventId,
+                RequiredBy = input.RequiredBy,
+                Notes = input.Notes,
+                ReceivedAtUtc = DateTime.UtcNow,
+                Lines = [.. input.Lines.Select(x => new EnquiryLine { ProductId = x.ProductId, Quantity = x.Quantity })]
+            };
+            db.Add(enquiry);
+            return await Save(db, () => Results.Created($"/api/enquiries/{enquiry.Id}", new { enquiry.Id }));
+        }).RequireAuthorization(p => p.RequireRole(Roles.Admin, Roles.Sales));
+        api.MapPut("/enquiries/{id:int}/status", async (int id, StatusRequest input, ClaimsPrincipal user, ErpDb db) =>
+        {
+            if (!Enum.IsDefined(input.Status)) return Results.BadRequest(new { error = "Unknown status." });
+            var company = user.CompanyId();
+            var enquiry = await db.Enquiries.SingleOrDefaultAsync(x => x.Id == id && x.CompanyId == company);
+            if (enquiry is null) return Results.NotFound();
+            enquiry.Status = input.Status;
+            return await Save(db, () => Results.NoContent());
+        }).RequireAuthorization(p => p.RequireRole(Roles.Admin, Roles.Sales));
+
+        api.MapGet("/dashboard", async (ClaimsPrincipal user, ErpDb db) =>
+        {
+            var company = user.CompanyId();
+            var enquiries = db.Enquiries.Where(x => x.CompanyId == company);
+            var byStatus = await enquiries.GroupBy(x => x.Status)
+                .Select(g => new { Status = g.Key, Count = g.Count() }).ToListAsync();
+            var lastSync = await db.TallyStock.Where(x => x.CompanyId == company)
+                .MaxAsync(x => (DateTime?)x.SyncedAtUtc);
+            return new
+            {
+                customers = await db.Customers.CountAsync(x => x.CompanyId == company && x.IsActive),
+                products = await db.Products.CountAsync(x => x.CompanyId == company && x.IsActive),
+                byStatus = byStatus.Select(x => new { status = x.Status.ToString(), x.Count }),
+                recent = await enquiries.OrderByDescending(x => x.Id).Take(5).Select(Summary).ToListAsync(),
+                tallyLastSyncUtc = lastSync is null ? (DateTime?)null : DateTime.SpecifyKind(lastSync.Value, DateTimeKind.Utc)
+            };
+        });
+
+        api.MapGet("/tally/stock", (ClaimsPrincipal user, ErpDb db) =>
+        {
+            var company = user.CompanyId();
+            return db.TallyStock.Where(x => x.CompanyId == company).OrderBy(x => x.Name).Take(500).ToListAsync();
+        });
+
+        // The local connector authenticates with its own key. The company comes from server configuration.
+        app.MapPost("/api/tally/stock", async (StockRequest input, HttpRequest request, IConfiguration config, ErpDb db) =>
+        {
+            var key = config["Tally:ApiKey"];
+            if (key is not { Length: >= 32 } || !CryptographicOperations.FixedTimeEquals(
+                    Encoding.UTF8.GetBytes(request.Headers["X-Connector-Key"].ToString()), Encoding.UTF8.GetBytes(key)))
+                return Results.Unauthorized();
+            if (input.Items.Any(x => string.IsNullOrWhiteSpace(x.Name) || x.Name.Length > 450 ||
+                                     string.IsNullOrWhiteSpace(x.Unit) || x.Unit.Length > 450))
+                return Results.BadRequest(new { error = "Invalid stock item." });
+            var company = config.GetValue<Guid>("CompanyId");
+            var now = DateTime.UtcNow;
+            db.RemoveRange(await db.TallyStock.Where(x => x.CompanyId == company).ToListAsync());
+            db.AddRange(input.Items.Select(x => new TallyStock
+                { CompanyId = company, Name = x.Name, Unit = x.Unit, Quantity = x.Quantity, SyncedAtUtc = now }));
+            return await Save(db, () => Results.NoContent()); // one transaction: all or nothing
+        });
+    }
+
+    private static readonly System.Linq.Expressions.Expression<Func<Enquiry, object>> Summary = x => new
+    {
+        x.Id,
+        Customer = x.Customer!.Name,
+        x.Source,
+        Status = x.Status.ToString(),
+        x.RequiredBy,
+        x.Notes,
+        x.ReceivedAtUtc,
+        Lines = x.Lines.Select(l => new { l.Product!.Sku, l.Quantity, l.Product.Unit })
+    };
+
+    private static void Apply(Customer target, CustomerRequest input)
+    {
+        target.Name = input.Name.Trim();
+        target.Email = input.Email;
+        target.Phone = input.Phone;
+        target.Gstin = input.Gstin;
+        target.IsActive = input.IsActive;
+    }
+
+    private static void Apply(Product target, ProductRequest input)
+    {
+        target.Sku = input.Sku.Trim();
+        target.Name = input.Name.Trim();
+        target.Unit = input.Unit.Trim();
+        target.Price = input.Price;
+        target.IsActive = input.IsActive;
+    }
+
+    private static async Task<IResult> Save(ErpDb db, Func<IResult> success)
+    {
+        try
+        {
+            await db.SaveChangesAsync();
+            return success();
+        }
+        catch (DbUpdateException e) when (e.InnerException is SqlException { Number: 2601 or 2627 })
+        {
+            return Results.Conflict(new { error = "That record already exists." });
+        }
+    }
+}

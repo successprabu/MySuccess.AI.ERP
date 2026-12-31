@@ -19,3 +19,19 @@ Check(Demo.Open(1000, 1000, 0) == 0, "Final dispatch");
 Check(Rejects(() => Demo.Open(1000, 1000, 1)), "Over-allocation rejected");
 Check(Rejects(() => Demo.Calculate(new(-1, 500))), "Negative input rejected");
 Check(Rejects(() => Demo.Calculate(new(0, 0))), "Empty quote rejected");
+
+var report = TallyXml.ParseStock("""
+    <ENVELOPE><BODY><DATA><COLLECTION>
+      <STOCKITEM NAME="M10 bolt"><BASEUNITS>Nos</BASEUNITS><CLOSINGBALANCE> 1,600 Nos</CLOSINGBALANCE></STOCKITEM>
+      <STOCKITEM NAME="M12 nut"><BASEUNITS>&#4; Nos</BASEUNITS></STOCKITEM>
+    </COLLECTION></DATA></BODY></ENVELOPE>
+    """);
+Check(report.Items.Count == 1 && report.Items[0].Quantity == 1600, "Tally stock parsed");
+Check(report.Skipped == 1, "Missing Tally balance is not zero");
+static bool RejectsDtd()
+{
+    try { TallyXml.ParseStock("<!DOCTYPE x [<!ENTITY a \"b\">]><x>&a;</x>"); return false; }
+    catch (System.Xml.XmlException) { return true; }
+}
+Check(RejectsDtd(), "Tally DTD rejected");
+Check(TallyXml.StockRequest("A & B").Contains("A &amp; B"), "Tally company name escaped");

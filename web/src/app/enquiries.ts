@@ -1,4 +1,5 @@
-import { Component, OnInit, computed, input, signal } from '@angular/core';
+import type {Buyer, Product} from './mail-review';
+import { Component, OnInit, computed, input, output, signal } from '@angular/core';
 import { MailInbox } from './mail-inbox';
 import { api, day, ist } from './api';
 
@@ -13,7 +14,6 @@ export interface Enquiry {
   lines: {sku: string; quantity: number; unit: string}[];
 }
 interface Suggestion {productId:number; quantity:number}
-interface Option { id: number; name: string; sku?: string; isActive: boolean; }
 
 @Component({
   selector: 'erp-enquiries',
@@ -23,7 +23,7 @@ interface Option { id: number; name: string; sku?: string; isActive: boolean; }
     <p>Set a reviewed enquiry to Open, then select it in Quotations. Approval marks it Quoted.</p>
     @if(error()){<p role="alert">{{error()}}</p>}
     @if(canWrite()){
-      <erp-mail-inbox [admin]="roles().includes('Admin')" (changed)="load()"/>
+      <erp-mail-inbox [admin]="roles().includes('Admin')" [customers]="customers()" [products]="products()" [ready]="ready()" (created)="addBuyer($event)" (navigate)="navigate.emit($event)" (changed)="load()"/>
       <form class="panel" #form (submit)="$event.preventDefault(); save(form)">
         <div class="row">
           <label>Customer<select name="customerId" required>
@@ -88,8 +88,11 @@ export class Enquiries implements OnInit {
   day = day;
   statuses = ['Review', 'Open', 'Quoted', 'Closed'];
   rows = signal<Enquiry[]>([]);
-  customers = signal<Option[]>([]);
-  products = signal<Option[]>([]);
+  customers = signal<Buyer[]>([]);
+  products = signal<Product[]>([]);
+  ready = signal(false);
+  navigate = output<string>();
+  addBuyer(c:Buyer){this.customers.update(list=>[...list,c]);}
   lines = signal([0]);
   next = 1;
   imported = signal(false);
@@ -113,9 +116,10 @@ export class Enquiries implements OnInit {
 
   ngOnInit() {
     return this.run(async () => {
-      const [customers, products] = await Promise.all([api<Option[]>('/api/customers'), api<Option[]>('/api/products')]);
+      const [customers, products] = await Promise.all([api<Buyer[]>('/api/customers'), api<Product[]>('/api/products')]);
       this.customers.set(customers.filter(x => x.isActive));
       this.products.set(products.filter(x => x.isActive));
+      this.ready.set(true);
       await this.load();
     });
   }

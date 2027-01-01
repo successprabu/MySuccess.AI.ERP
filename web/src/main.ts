@@ -38,18 +38,18 @@ const pages: Record<string, Page> = {
   imports: [Finance, TallyPilot, Dashboard, Enquiries, Quotations, QuotePreview, Records],
   template: `
     <header>
-      <strong>MySuccess / ERP</strong>
+      <strong class="brand"><b aria-hidden="true">M</b> MySuccess <em>ERP</em></strong>
       @if(token()){
-        @if(companies().length > 1){
-          <label>Company
-            <select #company (change)="switchCompany(company.value)">
+        @if(companies().length){
+          <label class="company">Active company
+            <select #company [disabled]="companies().length===1" (change)="switchCompany(company.value)">
               @for(c of companies(); track c.id){
                 <option [value]="c.id" [selected]="c.id===activeCompany()">{{c.name}}</option>
               }
             </select>
           </label>
         }
-        <span>{{email()}} ({{roles().join(', ')}})</span>
+        <span class="user">{{email()}} <b>{{roles().join(', ')}}</b></span>
         <button class="secondary" (click)="signOut()">Sign out</button>
       }
     </header>
@@ -85,7 +85,7 @@ const pages: Record<string, Page> = {
       <div class="shell">
         <nav aria-label="Main">
           @for(item of menu(); track item){
-            <button [class.active]="item === current()" (click)="current.set(item)">{{item}}</button>
+            <button [attr.aria-current]="item===current()?'page':null" [class.active]="item === current()" (click)="current.set(item)">{{item}}</button>
           }
         </nav>
         <main>
@@ -93,7 +93,7 @@ const pages: Record<string, Page> = {
           @if(roles().length){
             @switch(current()){
               @case('Dashboard'){<erp-dashboard />}
-              @case('Enquiries'){<erp-enquiries [roles]="roles()" />}
+              @case('Enquiries'){<erp-enquiries [roles]="roles()" (navigate)="reviewPrices($event)" />}
               @case('Quotations'){<erp-quotations [roles]="roles()" />}
               @case('Customers'){<erp-records [page]="pages['Customers']" [roles]="roles()" />}
               @case('Products'){<erp-records [page]="pages['Products']" [roles]="roles()" />}
@@ -120,6 +120,10 @@ class App {
   email = signal('');
   roles = signal<string[]>([]);
   current = signal('Dashboard');
+  reviewPrices(page:string){
+    if(this.roles().includes('Admin') && ['Products','Tally sync'].includes(page) &&
+      confirm('Open '+page+'? Unsaved review edits will be lost. The original email stays in the inbox.')) this.current.set(page);
+  }
   preview = signal(false);
   error = signal('');
   busy = signal(false);

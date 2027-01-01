@@ -31,6 +31,28 @@ mail_row=$(jq .id /tmp/mail-body)
 decision='{"dismiss":false,"lines":[{"sku":"M10","quantity":4,"unit":"Nos","evidence":"reviewed"}]}'
 expect 200 POST "/api/mail-agent/$mail_row/review" "$decision" "$ADMIN"
 expect 409 POST "/api/mail-agent/$mail_row/review" "$decision" "$ADMIN"
+# Verified alternate addresses are company-local and never authorize automatic drafts.
+alternate=$(jq -c '.messageId="alt-one"|.sender="purchasing@example.com"' <<<"$incoming")
+deliver 200 "$alternate"
+alt_row=$(jq -er .id /tmp/mail-body)
+alt_path="/api/mail-agent/$alt_row"
+pick=$(jq -c --argjson id "$CUSTOMER" '.customerId=$id' <<<"$decision")
+expect 409 POST "$alt_path/review" "$pick" "$ADMIN"
+verify=$(jq -c '.verifyAlternate=true' <<<"$pick")
+expect 403 POST "$alt_path/review" "$verify" "$VIEWER"
+expect 409 POST "$alt_path/review" "$(jq -c '.customerId=-1' <<<"$verify")" "$ADMIN"
+expect 200 POST "$alt_path/review" "$verify" "$ADMIN"
+jq -e '.result=="Draft"' /tmp/body
+deliver 200 "$(jq -c '.messageId="alt-two"' <<<"$alternate")"
+jq -e '.result=="Review"' /tmp/mail-body
+alt_two=$(jq -er .id /tmp/mail-body)
+expect 200 GET /api/mail-agent/inbox "" "$ADMIN"
+jq -e --argjson customer "$CUSTOMER" '.rows[0].alternateId==$customer' /tmp/body
+expect 200 POST "/api/mail-agent/$alt_two/review" "$pick" "$ADMIN"
+expect 403 POST "$alt_path/unlink/$CUSTOMER" "" "$VIEWER"
+expect 204 POST "$alt_path/unlink/$CUSTOMER" "" "$ADMIN"
+deliver 200 "$(jq -c '.messageId="alt-three"' <<<"$alternate")"
+expect 409 POST "/api/mail-agent/$(jq -er .id /tmp/mail-body)/review" "$pick" "$ADMIN"
 expect 204 POST /api/mail-agent/revoke "" "$ADMIN"
 deliver 401 "$incoming"
 echo "PASS mail draft, replay, evidence, sender, attachment, review and revocation"

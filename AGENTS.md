@@ -132,3 +132,9 @@ Read docs/incremental-service.md and azure-test/README.txt. Deploy the compatibl
 
 ## 4.6 and 5.0
 Read docs/availability.md. Distinguish missing reports from reported Tally failures. Keep optional login startup per-user, reversible and independent of the service. Always check server-side company-scoped stock and approved price freshness at draft and approval, including automated callers. Never infer zero balances, recipients or prices from text. Preview v1 is a strict SKU, quantity and unit import. Retain explicit review and source references. No automatic external sends.
+
+## Phase 5.2 · Mail review
+- Match primary customer email only within the active company. Require a reviewer to choose among duplicates. Never create a customer from a signature without confirmation.
+- Only admins verify additional sender links for unmatched, non-simulated messages. MailAlias is scoped by CompanyId and hashed sender, with customer ID and audit data in Payload. Retain revoked links as AliasHistory. Never change the primary quotation recipient. Alternate senders require human review every time.
+- Only exact active SKU and unit pairs preselect. Review other items manually without inferring unit conversions. Keep price approval in Products and Tally sync. Keep stock and pricing checks on the server. No automatic sends.
+- Check the active company label in both single and multiple company layouts, including mobile. Test mail review with tests/mail.sh via tests/smoke.sh.

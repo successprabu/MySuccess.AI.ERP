@@ -13,6 +13,12 @@ try
         Connector.SelfTest();
         return 0;
     }
+    if (args.Length == 2 && args[0] == "--parse-vouchers")
+    {
+        var rows = Connector.ParseVouchers(await File.ReadAllTextAsync(args[1]));
+        Console.WriteLine($"Parsed {rows.Count} vouchers offline. No files changed.");
+        return 0;
+    }
     if (args.Length == 2 && args[0] == "--parse-ledgers")
     {
         var result = Connector.ParseLedgers(await File.ReadAllTextAsync(args[1]));
@@ -67,7 +73,10 @@ try
 catch (Exception ex)
 {
     Console.Error.WriteLine($"Export failed: {ex.Message}");
-    Console.Error.WriteLine("Keep TallyPrime open with Bhrama Enterprises loaded. Check port 9000 and raw output, if present.");
+    if (ex is HttpRequestException or TaskCanceledException)
+        Console.Error.WriteLine("Check the loaded Tally company and local port 9000.");
+    if (ex is XmlException)
+        Console.Error.WriteLine("Keep the original XML locally for troubleshooting. Do not upload private records.");
     return 1;
 }
 
@@ -127,7 +136,16 @@ sealed class Connector(HttpClient http)
             return m.Value;
         }), "");
         using var sr = new StringReader(safe.TrimStart('\uFEFF'));
-        using var reader = XmlReader.Create(sr, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+        // Some Tally exports omit xmlns:UDF. Seed just that prefix in the reader's
+        // outer scope. Explicit declarations in the document still take precedence.
+        var names = new NameTable();
+        var namespaces = new XmlNamespaceManager(names);
+        namespaces.AddNamespace("UDF", "urn:mysuccess:tally:udf");
+        var context = new XmlParserContext(names, namespaces, null, XmlSpace.None);
+        using var reader = XmlReader.Create(sr, new XmlReaderSettings
+        {
+            NameTable = names, DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null
+        }, context);
         var doc = XDocument.Load(reader);
         var root = doc.Root ?? throw new InvalidDataException("XML has no root.");
         var status = root.Element("HEADER")?.Element("STATUS")?.Value.Trim();
@@ -193,6 +211,21 @@ sealed class Connector(HttpClient http)
         Check(ledger.Name == "A & B" && ledger.Parent == "Primary" && ledger.OpeningBalance == -12.50m && ledger.ClosingBalance is null, "ledger parsing, signs, empty amount, control reference");
         var voucher = ParseVouchers(Wrap("<VOUCHER><GUID>test</GUID><DATE>20250401</DATE><VOUCHERTYPENAME>Sales</VOUCHERTYPENAME><VOUCHERNUMBER>1</VOUCHERNUMBER><ALLLEDGERENTRIES.LIST><LEDGERNAME>A</LEDGERNAME><AMOUNT>-50</AMOUNT></ALLLEDGERENTRIES.LIST><ALLLEDGERENTRIES.LIST><LEDGERNAME>Sales</LEDGERNAME><AMOUNT>50</AMOUNT></ALLLEDGERENTRIES.LIST></VOUCHER>")).Single();
         Check(voucher.Date == new DateOnly(2025, 4, 1) && voucher.Entries.Count == 2 && voucher.Entries.Sum(e => e.Amount) == 0, "voucher date and balanced entries");
+        var sample = Wrap("<VOUCHER UDF:FLAG=\"yes\"><UDF:DATE>ignore</UDF:DATE><DATE>20250401</DATE>" +
+            "<UDF:CUSTOM.LIST><UDF:CUSTOM>ABC</UDF:CUSTOM></UDF:CUSTOM.LIST>" +
+            "<LEDGERENTRIES.LIST><LEDGERNAME>Test</LEDGERNAME><UDF:AMOUNT>99</UDF:AMOUNT>" +
+            "<AMOUNT>-15</AMOUNT></LEDGERENTRIES.LIST></VOUCHER>");
+        var parsed = ParseVouchers("<?xml version=\"1.0\"?>" + sample).Single();
+        Check(parsed.Date == new DateOnly(2025, 4, 1) && parsed.Entries.Single().Amount == -15,
+            "undeclared UDF prefix and isolated custom fields");
+        var declared = ParseEnvelope(sample.Replace("<ENVELOPE>", "<ENVELOPE xmlns:UDF=\"urn:existing\">"));
+        Check(declared.Descendants(XName.Get("CUSTOM", "urn:existing")).Single().Value == "ABC",
+            "explicit UDF namespace preserved");
+        foreach (var invalid in new[] { sample.Replace("UDF:", "UNKNOWN:"), "<!DOCTYPE ENVELOPE>" + sample })
+        {
+            try { ParseEnvelope(invalid); throw new Exception("Invalid XML accepted."); }
+            catch (XmlException) { Console.WriteLine("PASS unknown prefix or DTD rejected"); }
+        }
         var request = XDocument.Parse(BuildRequest("A & B", new(2025, 4, 1), new(2026, 3, 31), "Ledger"));
         Check(request.Descendants("SVCURRENTCOMPANY").Single().Value == "A & B" && request.Descendants("TALLYREQUEST").Single().Value == "Export", "XML escaping and read-only request");
         try { ParseLedgers("<ENVELOPE><HEADER><STATUS>0</STATUS></HEADER></ENVELOPE>"); throw new Exception("Failure status accepted."); }

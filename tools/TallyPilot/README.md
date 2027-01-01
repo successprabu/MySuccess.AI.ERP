@@ -1,4 +1,4 @@
-# MySuccess Tally Connector — local pilot v0.2
+# MySuccess Tally Connector — local pilot v0.3
 
 A standalone .NET 10 console proof of concept. It sends only Export collection requests
 to TallyPrime at http://127.0.0.1:9000. No cloud upload, data writes, or firewall changes.
@@ -19,6 +19,14 @@ A partial failure may leave the raw XML or ledger JSON but will not generate a s
 Empty amount = null, not zero; signed amounts are preserved. Date period is explicit.
 Do not derive outstanding invoice balances just from signed ledger balances.
 The connector removes XML 1.0-invalid control references for parsing but retains raw data.
+
+## Retrying a v0.2 export
+Extract v0.3 into a fresh folder. Keep the existing exports folder private.
+Run Run-Connector.bat with the sample company open to produce a fresh export.
+To check an existing voucher XML locally without Tally or writing any files, run
+`dotnet run -- --parse-vouchers "C:\path\vouchers.raw.xml"`.
+The XML reader supplies a fallback namespace for undeclared UDF fields only.
+Custom fields stay separate from standard accounting fields. Raw XML stays unchanged.
 
 ## Tests
 `dotnet run -- --self-test` executes synthetic tests for ledger parsing, missing balances,

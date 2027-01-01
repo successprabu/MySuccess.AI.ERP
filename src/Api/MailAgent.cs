@@ -21,7 +21,9 @@ public record MailExtraction(string Intent, bool NeedsReview, DateOnly? Required
 public record IncomingMail([Required,StringLength(200)] string Mailbox, [Required,StringLength(160)] string MessageId,
     [Required,StringLength(254)] string Sender, [Required,StringLength(6000)] string Text,
     DateTimeOffset SentAt, bool HasAttachments, MailExtraction? Extraction);
-public record MailDecision(bool Dismiss, MailLine[]? Lines, DateOnly? RequiredBy);
+public record MailDecision(bool Dismiss, MailLine[]? Lines, DateOnly? RequiredBy,
+    int? CustomerId = null, bool VerifyAlternate = false);
+record SenderLink(int CustomerId, Guid VerifiedBy, int MailId);
 record MailPolicy(MailSettings Settings, Guid Actor);
 record Receipt(IncomingMail Message, string Result, string Reason, int? QuoteId = null,
     Guid? ReviewedBy = null, DateTime? ReviewedAt = null, bool Simulation = false);
@@ -30,6 +32,7 @@ public static class MailAgent
 {
     const string Binding = "MailBinding", Event = "MailEvent";
     static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+    static string SenderKey(string sender) => Hash(sender.Trim().ToLowerInvariant());
     static Guid Actor(ClaimsPrincipal user) => Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
     static T Read<T>(string value) => JsonSerializer.Deserialize<T>(value)!;
     static IQueryable<TallyEntry> Inbox(ErpDb db, Guid id) =>
@@ -37,10 +40,10 @@ public static class MailAgent
     static IQueryable<TallyEntry> Keys(ErpDb db) => db.TallyEntries.Where(x => x.Kind == Binding);
     static bool Live(TallyEntry? row) => row?.Accepted is {Length:64} && row.Stamp > DateTime.UtcNow.AddDays(-30);
     static IResult Error(string reason) => Results.Conflict(new {error=reason});
-    static object View(TallyEntry row)
+    static object View(TallyEntry row, int? alternateId = null)
     {
         var r = Read<Receipt>(row.Payload);
-        return new { row.Id, row.Stamp, enquiryId = row.TargetId, r.Message, r.Result, r.Reason, r.QuoteId, r.ReviewedAt, r.Simulation };
+        return new { alternateId, row.Id, row.Stamp, enquiryId = row.TargetId, r.Message, r.Result, r.Reason, r.QuoteId, r.ReviewedAt, r.Simulation };
     }
 
     public static void MapMailAgent(this WebApplication app)
@@ -52,9 +55,29 @@ public static class MailAgent
             var key = await Keys(db).AsNoTracking().SingleOrDefaultAsync(x=>x.CompanyId==company);
             var rows = await Inbox(db,company).AsNoTracking().Where(x=>before==null || x.Id<before)
                 .OrderByDescending(x=>x.Id).Take(25).ToListAsync();
+            var hashes=rows.Select(row=>SenderKey(Read<Receipt>(row.Payload).Message.Sender)).Distinct().ToArray();
+            var links=hashes.Length==0 ? new Dictionary<string,int>() : await db.TallyEntries.AsNoTracking()
+                .Where(x=>x.CompanyId==company && x.Kind=="MailAlias" && hashes.Contains(x.SourceKey))
+                .ToDictionaryAsync(x=>x.SourceKey,x=>Read<SenderLink>(x.Payload).CustomerId);
             return new { enabled=Live(key), expires=key?.Stamp.AddDays(30),
-                settings=key==null ? null : Read<MailPolicy>(key.Payload).Settings, rows=rows.Select(View) };
+                settings=key==null ? null : Read<MailPolicy>(key.Payload).Settings, rows=rows.Select(row=>View(row,links.TryGetValue(SenderKey(Read<Receipt>(row.Payload).Message.Sender),out var id) ? id : null)) };
         });
+        sales.MapPost("/{id:int}/unlink/{customerId:int}", (int id,int customerId, ClaimsPrincipal user,ErpDb db)=>
+            TallyPilotRoutes.Atomic(db,async ()=>{
+                var company=user.CompanyId();
+                var row=await Inbox(db,company).SingleOrDefaultAsync(x=>x.Id==id);
+                if(row==null) return Results.NotFound();
+                var hash=SenderKey(Read<Receipt>(row.Payload).Message.Sender);
+                var link=await db.TallyEntries.SingleOrDefaultAsync(x=>x.CompanyId==company &&
+                    x.Kind=="MailAlias" && x.SourceKey==hash);
+                if(link==null || Read<SenderLink>(link.Payload).CustomerId!=customerId)
+                    return Error("The sender link changed. Refresh the inbox.");
+                link.Kind="AliasHistory";
+                link.SourceKey=link.Id.ToString(CultureInfo.InvariantCulture);
+                link.Accepted=JsonSerializer.Serialize(new { revokedBy=Actor(user), revokedAt=DateTime.UtcNow });
+                return Results.NoContent();
+            })).RequireAuthorization(p=>p.RequireRole(Roles.Admin));
+
         sales.MapPost("/configure", (MailSettings input, ClaimsPrincipal user, ErpDb db) =>
             TallyPilotRoutes.Atomic(db,async () =>
             {
@@ -118,7 +141,8 @@ public static class MailAgent
                     if(!Live(key)) return Error("Reconnect the mailbox first.");
                     if(r.Message.HasAttachments) return Error("Review attachments separately. No automated processing.");
                     config.SelectCompany(company);
-                    r=await Draft(db,config,row,r,Read<MailPolicy>(key!.Payload),input.Lines,input.RequiredBy,actor);
+                    r=await Draft(db,config,row,r,Read<MailPolicy>(key!.Payload),input.Lines,input.RequiredBy,actor,
+                        input.CustomerId,input.VerifyAlternate && user.IsInRole(Roles.Admin));
                     if(r.Result=="Review") return Error(r.Reason);
                 }
                 row.Payload=JsonSerializer.Serialize(r);
@@ -176,7 +200,7 @@ public static class MailAgent
     }
 
     static async Task<Receipt> Draft(ErpDb db,AccountingProfile config,TallyEntry row,Receipt r,
-        MailPolicy policy,MailLine[]? lines,DateOnly? requiredBy,Guid? reviewer)
+        MailPolicy policy,MailLine[]? lines,DateOnly? requiredBy,Guid? reviewer, int? customerId=null, bool verifyAlternate=false)
     {
         Receipt Hold(string reason)=>r with {Reason=reason};
         var company=row.CompanyId;
@@ -191,9 +215,34 @@ public static class MailAgent
             return Hold("Verify SKU, quantity and unit against the original text.");
         var sender=r.Message.Sender.Trim().ToLowerInvariant();
         if(!new EmailAddressAttribute().IsValid(sender)) return Hold("Check the sender separately.");
-        var buyers=await db.Customers.Where(x=>x.CompanyId==company && x.IsActive && x.Email!=null &&
-            x.Email.Trim().ToLower()==sender).Take(2).ToListAsync();
-        if(buyers.Count!=1) return Hold("Match exactly one active customer email before retrying.");
+        var active=db.Customers.Where(x=>x.CompanyId==company && x.IsActive);
+        var primary=active.Where(x=>x.Email!=null && x.Email.Trim().ToLower()==sender);
+        var buyers=await primary.Take(2).ToListAsync();
+        var senderKey=SenderKey(sender);
+        var link=await db.TallyEntries.SingleOrDefaultAsync(x=>x.CompanyId==company &&
+            x.Kind=="MailAlias" && x.SourceKey==senderKey);
+        int? linked=link==null ? null : Read<SenderLink>(link.Payload).CustomerId;
+        // An alternate sender never authorizes unattended drafting or replaces the recipient.
+        if(reviewer==null && linked!=null) return Hold("Review the verified alternate sender.");
+        bool remember=false;
+        if(buyers.Count>0)
+        {
+            if(customerId!=null) buyers=await primary.Where(x=>x.Id==customerId).ToListAsync();
+            if(buyers.Count!=1) return Hold("Select the matching active customer for this email.");
+        }
+        else
+        {
+            if(customerId==null) return Hold("Create a customer or select a verified alternate sender.");
+            if(linked!=customerId)
+            {
+                if(!verifyAlternate || reviewer==null || linked!=null || r.Simulation)
+                    return Hold("An administrator must verify this alternate address for the selected customer.");
+                remember=true;
+            }
+            buyers=await active.Where(x=>x.Id==customerId).ToListAsync();
+            if(buyers.Count!=1 || !new EmailAddressAttribute().IsValid(buyers[0].Email ?? ""))
+                return Hold("Choose an active customer with a valid primary email.");
+        }
         var skus=lines.Select(l=>l.Sku).ToArray();
         var products=await db.Products.Where(x=>x.CompanyId==company && x.IsActive && skus.Contains(x.Sku)).ToListAsync();
         var enquiry=new Enquiry {CompanyId=company, Customer=buyers[0], CustomerId=buyers[0].Id,
@@ -210,6 +259,12 @@ public static class MailAgent
         var until=today.AddDays(policy.Settings.ValidDays);
         if(Quotations.Price(enquiry,until,policy.Settings.TaxPercent!.Value) is not {} preliminary ||
             preliminary.Items.Any(i=>i.Amount<=0)) return Hold("Check approved pricing.");
+        if(remember)
+        {
+            // TargetId stays null because several senders can belong to the same customer.
+            db.Add(new TallyEntry {CompanyId=company,Kind="MailAlias",SourceKey=senderKey,
+                Stamp=DateTime.UtcNow,Payload=JsonSerializer.Serialize(new SenderLink(buyers[0].Id,reviewer!.Value,row.Id))});
+        }
         db.Enquiries.Add(enquiry);
         await db.SaveChangesAsync();
         var sheet=Quotations.Price(enquiry,until,policy.Settings.TaxPercent!.Value)!;

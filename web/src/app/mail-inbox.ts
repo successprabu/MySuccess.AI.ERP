@@ -1,8 +1,10 @@
+import {MailReview, Buyer, Product, Decision} from './mail-review';
 import { Component, OnInit, OnDestroy, input, output, signal } from '@angular/core';
 import { api, ist } from './api';
 
 interface Item {sku:string;quantity:number;unit:string;evidence:string}
-interface Entry {
+export interface Entry {
+  alternateId?:number|null;
   id:number; stamp:string; result:string; reason:string; enquiryId:number|null; quoteId:number|null; simulation:boolean;
   message:{messageId:string;sender:string;text:string;hasAttachments:boolean;
     extraction:{requiredBy:string|null;lines:Item[]}|null};
@@ -13,7 +15,7 @@ interface Inbox {
 }
 
 @Component({
-  selector:'erp-mail-inbox',
+  selector:'erp-mail-inbox', imports:[MailReview],
   styles:[`
     .top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
     h2{margin:0}.badge{background:#e5f4ef;color:#075647;border-radius:15px;padding:4px 10px}
@@ -78,21 +80,19 @@ interface Inbox {
             <small>Message {{r.message.messageId}}</small>
             <pre>{{r.message.text}}</pre>
             <p>{{r.reason}}</p>
+            @if(admin() && r.alternateId){
+              <button type="button" class="secondary" [disabled]="busy()" (click)="unlink(r)">Remove alternate sender link · #{{r.alternateId}}</button>
+            }
             @if(r.result==='Review'){
               @if(!r.message.hasAttachments && b.enabled){
-                <form (submit)="$event.preventDefault(); decide(r,items.value,date.value)">
-                  <label>Verified items · SKU | quantity | unit<textarea #items required rows="3" [value]="suggestions(r)"></textarea></label>
-                  <label>Requested date, if confirmed<input #date type="date" [value]="r.message.extraction?.requiredBy || ''"></label>
-                  <label><input type="checkbox" required> I verified the sender, complete request, units and quantities.</label>
-                  <button type="submit" [disabled]="busy()">
-                    {{checking()===r.id ? 'Checking request…' : 'Check and prepare draft'}}
-                  </button>
+                @if(ready()){
+                  <erp-mail-review [entry]="r" [admin]="admin()" [customers]="customers()" [products]="products()"
+                    [busy]="busy()" [checking]="checking()===r.id" (created)="created.emit($event)"
+                    (review)="decide(r,$event)" (navigate)="navigate.emit($event)" />
                   @if(reviewError(); as issue){
-                    @if(issue.id===r.id){
-                      <p class="review-error" role="alert">{{issue.message}}</p>
-                    }
+                    @if(issue.id===r.id){<p class="review-error" role="alert">{{issue.message}}</p>}
                   }
-                </form>
+                } @else {<p>Waiting for customer and product lists…</p>}
               }
               <button class="secondary" [disabled]="busy()" (click)="dismiss(r)">Dismiss</button>
             }
@@ -107,6 +107,11 @@ interface Inbox {
     </section>`
 })
 export class MailInbox implements OnInit, OnDestroy {
+  customers=input.required<Buyer[]>();
+  products=input.required<Product[]>();
+  ready=input.required<boolean>();
+  created=output<Buyer>();
+  navigate=output<string>();
   admin=input.required<boolean>();
   changed=output<void>();
   box=signal<Inbox|null>(null);
@@ -158,11 +163,12 @@ export class MailInbox implements OnInit, OnDestroy {
       sender:f.get('sender'),text:'Please quote '+evidence,sentAt:new Date().toISOString(),hasAttachments:false,
       extraction:{intent:'enquiry',needsReview:false,requiredBy:null,lines:[{sku,quantity,unit,evidence}]}}));
   }
-  suggestions(r:Entry){return (r.message.extraction?.lines||[]).map(x=>[x.sku,x.quantity,x.unit].join(' | ')).join('\n');}
-  decide(r:Entry,text:string,date:string){
-    const lines=text.trim().split('\n').map(s=>{const [sku,q,unit,...rest]=s.split('|').map(t=>t.trim());
-      return {sku,quantity:rest.length?0:Number(q),unit,evidence:'reviewed'};});
-    this.run(()=>api<void>(this.root+'/'+r.id+'/review','POST',{dismiss:false,lines,requiredBy:date||null}),this.before,r.id);
+  unlink(r:Entry){
+    if(confirm('Remove the alternate link for '+r.message.sender+' to customer #'+r.alternateId+'? Existing drafts stay unchanged.'))
+      this.run(()=>api<void>(this.root+'/'+r.id+'/unlink/'+r.alternateId,'POST'),this.before);
+  }
+  decide(r:Entry,decision:Decision){
+    this.run(()=>api<void>(this.root+'/'+r.id+'/review','POST',{dismiss:false,...decision}),this.before,r.id);
   }
   dismiss(r:Entry){if(confirm('Close this message without drafting?')) this.run(()=>api<void>(this.root+'/'+r.id+'/review','POST',{dismiss:true}));}
 }

@@ -76,7 +76,7 @@ jobs:
           for attempt in {1..15}; do
             code=$(curl -sS --max-time 40 -o health.json -w '%{http_code}' "$API/health" || true)
             echo "Health probe $attempt HTTP $code"
-            if [[ "$code" == 200 ]] && jq -e 'has("database")' health.json >/dev/null; then break; fi
+            if [[ "$code" == 200 ]] && jq -e '.tallyTest == true' health.json >/dev/null; then break; fi
             if [[ "$attempt" == 15 ]]; then
               curl -sS --max-time 20 -o /dev/null -w 'Root HTTP %{http_code}\n' "$API/"
               exit 1
@@ -85,7 +85,7 @@ jobs:
           done
           curl --fail --silent --show-error --location --max-time 30 "$API/scalar/v1" -o /dev/null
           for attempt in {1..12}; do
-            if curl --fail --silent --show-error --max-time 30 "$API/openapi/v1.json" | jq -e '.paths["/health/ready"]' >/dev/null; then break; fi
+            if curl --fail --silent --show-error --max-time 30 "$API/openapi/v1.json" | jq -e '.paths["/api/tally/connection"]' >/dev/null; then break; fi
             if [[ "$attempt" == 12 ]]; then exit 1; fi
             sleep 10
           done
@@ -93,6 +93,8 @@ jobs:
           status=$(jq -r '.database' ready.json)
           case "$status" in
             ready) echo "Database ready. Setup available: $(jq -r '.setupAvailable == true' ready.json)" ;;
-            "migration required"|"not configured"|"roles missing"|"unavailable") echo "::warning::ERP database: $status (HTTP $code)" ;;
+            "migration required"|"not configured"|"roles missing"|"unavailable") echo "::error::ERP database: $status (HTTP $code)"; exit 1 ;;
             *) echo "::error::Unexpected readiness response (HTTP $code)"; exit 1 ;;
           esac
+
+          test "$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' "$API/api/accounting/v1/connection")" = 401

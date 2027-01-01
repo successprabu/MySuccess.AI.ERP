@@ -2,7 +2,7 @@ import { Component, OnInit, OnDestroy, signal } from '@angular/core';
 import { api, day, ist, inr } from './api';
 
 interface Status {
-  enabled: boolean; company: string | null; last: string | null;
+  enabled: boolean; cloud: boolean; company: string | null; last: string | null;
   stale: boolean; pending: boolean; freshMinutes: number;
   history: {id:number; stamp:string; result:string}[];
 }
@@ -34,6 +34,20 @@ const root = '/api/tally/pilot';
     @if(error()){<p role="alert">{{error()}}</p>}
     @if(message()){<p role="status">{{message()}}</p>}
     @if(status(); as s){
+      @if(s.cloud){
+        <section class="panel">
+          <h2>Azure SQL test · {{s.company}}</h2>
+          <p>Sample data only · April 2025 to March 2026. Use Start-Azure-Test.cmd on the Tally PC. No LocalDB required.</p>
+          @if(secret()){
+            <label>Connector key · Copy now and keep private<input readonly autocomplete="off" [value]="secret()" (click)="$any($event.target).select()"></label>
+            <button class="secondary" (click)="secret.set('')">Hide key</button>
+          } @else {
+            <button [disabled]="busy()" (click)="key(false)">{{s.enabled ? 'Replace test key' : 'Create test key'}}</button>
+          }
+          @if(s.enabled){ <button class="secondary" [disabled]="busy()" (click)="key(true)">Revoke test key</button> }
+          <small>Keys expire after 30 days. Replacing or revoking a key disconnects the previous connector.</small>
+        </section>
+      }
       <section class="panel summary" [class.stale]="s.stale">
         <div class="meta">
           <div>
@@ -124,6 +138,18 @@ export class TallyPilot implements OnInit, OnDestroy {
   ist = ist;
   day = day;
   money = inr.format;
+  secret=signal('');
+  expiry?: number;
+  key(revoke:boolean) {
+    if (this.status()?.enabled && !window.confirm('Disconnect the current Tally connector?')) return;
+    this.refresh(0,async ()=>{
+      const data=await api<{key:string|null}>(root+'/key?revoke='+revoke,'POST');
+      this.secret.set(data.key || '');
+      window.clearTimeout(this.expiry);
+      this.expiry=window.setTimeout(()=>this.secret.set(''),120000);
+      this.message.set(revoke ? 'Key revoked.' : 'Key visible for two minutes. Copy it to the connector now.');
+    });
+  }
   timer?: number;
   ngOnInit() {
     this.refresh();
@@ -131,7 +157,7 @@ export class TallyPilot implements OnInit, OnDestroy {
       if (!this.busy() && !this.reviewing() && !document.hidden) this.refresh();
     }, 20000);
   }
-  ngOnDestroy() { window.clearInterval(this.timer); }
+  ngOnDestroy() { window.clearTimeout(this.expiry); window.clearInterval(this.timer); }
   change(value:string) { this.kind.set(value); this.refresh(0); }
   filter(value:string) { if (!this.busy()) {this.query = value; this.refresh(0);} }
   request() { this.refresh(this.page(), async () => {

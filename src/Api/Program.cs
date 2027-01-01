@@ -10,6 +10,16 @@ using Scalar.AspNetCore;
 var builder = WebApplication.CreateBuilder(args);
 var config = builder.Configuration;
 var pilot = args.Contains("--local-pilot=true") ? LocalPilot.Configure(builder) : null;
+var azureTest = pilot == null && Environment.GetEnvironmentVariable("WEBSITE_SITE_NAME") == "mysuccesserpapi";
+if (azureTest)
+{
+    config["Tally:CloudTest"] = "true";
+    config["Tally:Company"] = "Bhrama Enterprises";
+    config["Tally:From"] = "2025-04-01";
+    config["Tally:To"] = "2026-03-31";
+    config["Tally:Finance"] = "true";
+    config["Tally:LocalPreview"] = "false";
+}
 var connection = config.GetConnectionString("Erp");
 var hasDatabase = !string.IsNullOrWhiteSpace(connection);
 var origins = config.GetSection("Cors:Origins").Get<string[]>() ?? [];
@@ -40,6 +50,7 @@ builder.Services.AddRateLimiter(options =>
 
 if (hasDatabase)
 {
+    builder.Services.AddScoped<AccountingProfile>();
     builder.Services.AddDbContext<ErpDb>(o => o.UseSqlServer(connection, sql => sql.EnableRetryOnFailure()));
     builder.Services.AddAuthentication(IdentityConstants.BearerScheme)
         .AddBearerToken(IdentityConstants.BearerScheme, o => o.BearerTokenExpiration = TimeSpan.FromHours(8));
@@ -57,12 +68,30 @@ if (hasDatabase)
 }
 
 var app = builder.Build();
+// Common normalized connector contract. Existing Tally URLs remain compatible.
+app.Use(async (context, next) =>
+{
+    if (context.Request.Path.StartsWithSegments("/api/accounting/v1", out var tail))
+        context.Request.Path = "/api/tally" + tail;
+    await next();
+});
+app.UseRouting();
 app.UseCors();
 app.UseRateLimiter();
 if (hasDatabase)
 {
     app.UseAuthentication();
     app.UseAuthorization();
+    app.Use(async (context, next) =>
+    {
+        if (context.Request.Path.StartsWithSegments("/api/tally"))
+        {
+            context.Response.Headers.CacheControl = "private, no-store";
+            var services = context.RequestServices;
+            await services.GetRequiredService<AccountingProfile>().Resolve(context, services.GetRequiredService<ErpDb>());
+        }
+        await next();
+    });
 }
 
 if (config.GetValue("ApiDocs:Enabled", true))
@@ -79,7 +108,7 @@ else
     app.MapGet("/", () => Results.Redirect("/index.html"));
     app.Lifetime.ApplicationStarted.Register(() => pilot.Start(app));
 }
-app.MapGet("/health", () => Results.Ok(new { Demo.Status, database = hasDatabase ? "configured" : "not configured" }));
+app.MapGet("/health", () => Results.Ok(new { Demo.Status, tallyTest = azureTest, database = hasDatabase ? "configured" : "not configured" }));
 app.MapGet("/health/ready", async Task<IResult> (HttpContext http, CancellationToken ct) =>
 {
     http.Response.Headers.CacheControl = "no-store";
@@ -120,7 +149,19 @@ if (hasDatabase)
     {
         using var scope = app.Services.CreateScope();
         // Schema changes on a live database must be switched on deliberately.
-        if (config.GetValue<bool>("Database:MigrateOnStartup"))
+        // The operator authorized only this additive migration on the ERP test database.
+        if (azureTest)
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ErpDb>();
+            var target = db.Database.GetDbConnection();
+            const string migration = "20261231160000_TallyPilot";
+            if (target.Database.Equals("ERP", StringComparison.OrdinalIgnoreCase) &&
+                target.DataSource.Split(',')[0].Replace("tcp:", "", StringComparison.OrdinalIgnoreCase)
+                    .Equals("mysucccess2026.database.windows.net", StringComparison.OrdinalIgnoreCase) &&
+                (await db.Database.GetPendingMigrationsAsync()).SequenceEqual([migration]))
+                await db.Database.MigrateAsync(migration);
+        }
+        else if (config.GetValue<bool>("Database:MigrateOnStartup"))
             await scope.ServiceProvider.GetRequiredService<ErpDb>().Database.MigrateAsync();
         await Auth.Seed(scope.ServiceProvider, config);
     }

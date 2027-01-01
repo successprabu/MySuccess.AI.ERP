@@ -28,6 +28,13 @@ jobs:
           ConnectionStrings__Erp: Server=localhost;Database=erp;User Id=sa;Password=Ci-Only-Password-123!;TrustServerCertificate=true
           Database__MigrateOnStartup: 'true'
           ERP_BOOTSTRAP_KEY: ci-only-initial-setup-key-0123456789abcdef
+          Tally__CloudTest: 'true'
+          Accounting__Sources__22222222-2222-2222-2222-222222222222__Provider: sample
+          Accounting__Sources__22222222-2222-2222-2222-222222222222__Company: Second
+          Accounting__Sources__22222222-2222-2222-2222-222222222222__From: '2025-04-01'
+          Accounting__Sources__22222222-2222-2222-2222-222222222222__To: '2026-03-31'
+          Accounting__Sources__22222222-2222-2222-2222-222222222222__Finance: 'true'
+          SQL_CONTAINER: ${{ job.services.sql.id }}
           Tally__Finance: 'true'
           Tally__From: '2025-04-01'
           Tally__To: '2026-03-31'
@@ -55,6 +62,15 @@ jobs:
           mkdir -p kit/wwwroot
           cp -R web/dist/erp/browser/. kit/wwwroot/
           cp pilot/* kit/
+          cp -R kit/connector cloud-kit
+          cp azure-test/* cloud-kit/
+          test -s cloud-kit/Start-Azure-Test.cmd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MySuccess-Tally-Azure-Test-win-x64
+          path: cloud-kit/
+          retention-days: 30
+      - run: |
           test -s kit/Api.exe && test -s kit/connector/TallyConnector.exe && test -s kit/wwwroot/index.html
           test -s kit/Start-Pilot.cmd
       - uses: actions/upload-artifact@v4

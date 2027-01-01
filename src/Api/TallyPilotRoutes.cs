@@ -12,14 +12,6 @@ namespace MySuccess.Api;
 public record AcceptMaster(DateTime Stamp, int? TargetId, string? Sku, decimal? Price);
 public static partial class TallyPilotRoutes
 {
-    static bool Authorized(HttpRequest request, IConfiguration config)
-    {
-        var key = config["Tally:ApiKey"];
-        return key is { Length: >= 32 } && !string.IsNullOrWhiteSpace(config["Tally:Company"]) &&
-            config.GetValue<Guid>("CompanyId") != Guid.Empty && CryptographicOperations.FixedTimeEquals(
-                Encoding.UTF8.GetBytes(request.Headers["X-Connector-Key"].ToString()), Encoding.UTF8.GetBytes(key));
-    }
-
     static async Task<IResult> Atomic(ErpDb db, Func<Task<IResult>> action)
     {
         try
@@ -42,14 +34,15 @@ public static partial class TallyPilotRoutes
 
     static string Master(TallyRow row) => JsonSerializer.Serialize(row with { Quantity = null, Locations = null });
     static TallyRow Read(TallyEntry e) => JsonSerializer.Deserialize<TallyRow>(e.Payload)!;
-    static int Age(IConfiguration config) => Math.Clamp(config.GetValue("Tally:FreshMinutes", 30), 1, 1440);
+    static int Age(AccountingProfile config) => Math.Clamp(config.GetValue("Tally:FreshMinutes", 30), 1, 1440);
     static bool IsMaster(TallyEntry e) => e.Kind is "Product" or "Customer";
 
     public static void MapTallyPilot(this IEndpointRouteBuilder app)
     {
         var admin = app.MapGroup("/api/tally/pilot").RequireAuthorization(p => p.RequireRole(Roles.Admin));
+        MapKeys(app, admin);
         MapFinance(app, admin);
-        admin.MapGet("/status", async (ClaimsPrincipal user, ErpDb db, IConfiguration config) =>
+        admin.MapGet("/status", async (ClaimsPrincipal user, ErpDb db, AccountingProfile config) =>
         {
             var company = user.CompanyId();
             var entries = db.TallyEntries.AsNoTracking().Where(x => x.CompanyId == company);
@@ -57,9 +50,9 @@ public static partial class TallyPilotRoutes
                 .Select(x => new { x.Id, x.Stamp, result = x.Payload }).ToListAsync();
             var last = await entries.Where(x => x.Kind == "Product").MaxAsync(x => (DateTime?)x.Stamp);
             var state = await entries.SingleOrDefaultAsync(x => x.Kind == "State");
-            var enabled = company == config.GetValue<Guid>("CompanyId") && config["Tally:ApiKey"] is { Length: >= 32 }
-                && !string.IsNullOrWhiteSpace(config["Tally:Company"]);
-            return new { enabled, company = enabled ? config["Tally:Company"] : null, history, last,
+            var enabled = await Paired(db,company,config);
+            var cloud = Cloud(config) && company == config.GetValue<Guid>("CompanyId");
+            return new { enabled, cloud, company = enabled || cloud ? config["Tally:Company"] : null, history, last,
                 pending = state?.Payload == "Requested", freshMinutes = Age(config),
                 stale = last == null || last < DateTime.UtcNow.AddMinutes(-Age(config)) || state?.Payload == "Failed" };
         });
@@ -74,31 +67,30 @@ public static partial class TallyPilotRoutes
                 .Select(x => new { x.Id, x.TargetId, x.Stamp, x.row, review = Master(x.row) != x.Accepted }).ToList();
             return Results.Ok(new { total = matching.Count, rows = matching.OrderByDescending(x => x.review).Skip(page * 25).Take(25) });
         });
-        admin.MapPost("/request", (ClaimsPrincipal user, ErpDb db, IConfiguration config) => Atomic(db, async () =>
+        admin.MapPost("/request", (ClaimsPrincipal user, ErpDb db, AccountingProfile config) => Atomic(db, async () =>
         {
             var company = user.CompanyId();
-            if (company != config.GetValue<Guid>("CompanyId") || config["Tally:ApiKey"] is not { Length: >= 32 }
-                || string.IsNullOrWhiteSpace(config["Tally:Company"])) return Results.Conflict(new { error = "Connector disabled." });
+            if (!await Paired(db,company,config)) return Results.Conflict(new { error = "Connector disabled." });
             var state = await db.TallyEntries.SingleOrDefaultAsync(x => x.CompanyId == company && x.Kind == "State");
             if (state == null) db.Add(new TallyEntry { CompanyId = company, Kind = "State", SourceKey = "sync",
                 Payload = "Requested", Stamp = DateTime.UtcNow });
             else { state.Payload = "Requested"; state.Stamp = DateTime.UtcNow; }
             return Results.NoContent();
         }));
-        app.MapGet("/api/tally/poll", async Task<IResult> (HttpRequest req, ErpDb db, IConfiguration config) =>
+        app.MapGet("/api/tally/poll", async Task<IResult> (HttpRequest req, ErpDb db, AccountingProfile config) =>
         {
-            if (!Authorized(req, config)) return Results.Unauthorized();
+            if (!await Authorized(req, config,db)) return Results.Unauthorized();
             var company = config.GetValue<Guid>("CompanyId");
             return Results.Ok(new { requested = await db.TallyEntries.AnyAsync(x => x.CompanyId == company &&
                 x.Kind == "State" && x.Payload == "Requested") });
         });
-        app.MapPost("/api/tally/sync", (TallyAttempt input, HttpRequest req, ErpDb db, IConfiguration config) =>
+        app.MapPost("/api/tally/sync", async Task<IResult> (TallyAttempt input, HttpRequest req, ErpDb db, AccountingProfile config) =>
         {
-            if (!Authorized(req, config)) return Task.FromResult<IResult>(Results.Unauthorized());
-            if (input.Company != config["Tally:Company"] || input.Run == Guid.Empty) return Task.FromResult<IResult>(Results.BadRequest());
-            return Atomic(db, () => Apply(db, config.GetValue<Guid>("CompanyId"), input));
+            if (!await Authorized(req, config,db)) return Results.Unauthorized();
+            if (input.Company != config["Tally:Company"] || input.Run == Guid.Empty) return Results.BadRequest();
+            return await Atomic(db, () => Apply(db, config.GetValue<Guid>("CompanyId"), input));
         });
-        admin.MapPost("/{id:int}/accept", (int id, AcceptMaster input, ClaimsPrincipal user, ErpDb db, IConfiguration config) =>
+        admin.MapPost("/{id:int}/accept", (int id, AcceptMaster input, ClaimsPrincipal user, ErpDb db, AccountingProfile config) =>
             Atomic(db, async () =>
             {
                 var company = user.CompanyId();

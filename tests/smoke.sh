@@ -46,6 +46,19 @@ VIEWER=$(login viewer@example.com 'Viewer-Test-123!')
 expect 200 GET /api/customers "" "$VIEWER"
 expect 403 POST /api/customers '{"name":"Nope"}' "$VIEWER"
 expect 403 GET /api/users "" "$VIEWER"
+if [[ "${Tally__CloudTest:-}" == true ]]; then
+  key_path='/api/tally/pilot/key?revoke=false'
+  check_key() {
+    test "$(curl -sS -o /tmp/connection -w '%{http_code}' -H "X-Connector-Key: $1" "$BASE/api/accounting/v1/connection")" = "$2"
+  }
+  expect 403 POST "$key_path" "" "$VIEWER"
+  expect 200 POST "$key_path" "" "$ADMIN"
+  old_key=$(jq -er .key /tmp/body)
+  expect 200 POST "$key_path" "" "$ADMIN"
+  CONNECTOR_KEY=$(jq -er .key /tmp/body)
+  check_key "$old_key" 401
+  check_key "$CONNECTOR_KEY" 200
+fi
 expect 401 POST /api/tally/stock '{"items":[{"name":"M10","unit":"Nos","quantity":600}]}'
 sync_batch() {
   local status
@@ -133,3 +146,24 @@ for change in '.book.vouchers[0].entries[0].amount=-1' '.book.vouchers=[]' '.boo
 done
 expect 200 GET /api/tally/pilot/finance "" "$ADMIN"
 jq -e '.stale and .totals[0].value==100 and (.history|length)==6' /tmp/body
+
+if [[ "${Tally__CloudTest:-}" == true ]]; then
+  expect 204 POST /api/users '{"email":"second@example.com","password":"Other-Test-123!","role":"Admin"}' "$ADMIN"
+  # Only the ephemeral CI SQL container can seed a second tenant.
+  docker exec "$SQL_CONTAINER" /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Ci-Only-Password-123!' -b -d erp -Q "UPDATE AspNetUsers SET CompanyId='22222222-2222-2222-2222-222222222222' WHERE Email='second@example.com'"
+  OTHER=$(login second@example.com 'Other-Test-123!')
+  for resource in customers products enquiries tally/stock; do
+    expect 200 GET "/api/$resource" "" "$OTHER"
+    jq -e 'length==0' /tmp/body >/dev/null
+  done
+  expect 200 GET /api/tally/pilot/finance "" "$OTHER"
+  jq -e '.company=="Second" and .report==null and (.history|length)==0' /tmp/body >/dev/null
+  expect 200 POST "$key_path" "" "$OTHER"
+  other_key=$(jq -er .key /tmp/body)
+  check_key "$other_key" 200
+  jq -e '.provider=="sample" and .company=="Second"' /tmp/connection
+  expect 200 POST '/api/tally/pilot/key?revoke=true' "" "$ADMIN"
+  check_key "$CONNECTOR_KEY" 401
+  check_key "$other_key" 200
+  echo 'PASS tenant isolation and independent revocation'
+fi

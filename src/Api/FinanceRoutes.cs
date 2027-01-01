@@ -12,27 +12,27 @@ public static partial class TallyPilotRoutes
 {
     private static void MapFinance(IEndpointRouteBuilder app, RouteGroupBuilder admin)
     {
-        static bool Enabled(IConfiguration settings, Guid company) =>
+        static bool Enabled(AccountingProfile settings, Guid company) =>
             company != Guid.Empty && company == settings.GetValue<Guid>("CompanyId")
             && settings.GetValue<bool>("Tally:Finance") && !string.IsNullOrWhiteSpace(settings["Tally:Company"]);
         static IQueryable<TallyEntry> Scope(ErpDb db, Guid company) =>
             db.TallyEntries.Where(x => x.CompanyId == company);
-        static string Period(IConfiguration settings) =>
+        static string Period(AccountingProfile settings) =>
             settings["Tally:From"] + "_" + settings["Tally:To"];
 
-        app.MapGet("/api/tally/finance/poll", async Task<IResult> (HttpRequest request, IConfiguration config, ErpDb db) =>
+        app.MapGet("/api/tally/finance/poll", async Task<IResult> (HttpRequest request, AccountingProfile config, ErpDb db) =>
         {
             var company = config.GetValue<Guid>("CompanyId");
-            if (!Enabled(config, company) || !Authorized(request,config)) return Results.Unauthorized();
+            if (!Enabled(config, company) || !await Authorized(request,config,db)) return Results.Unauthorized();
             var period = Period(config);
             return Results.Ok(new { requested = await Scope(db,company).AnyAsync(x =>
                 x.Kind == "FinanceRequest" && x.SourceKey == period && x.Payload == "Pending") });
         });
 
-        admin.MapPost("/finance/request", (ClaimsPrincipal user, IConfiguration config, ErpDb db) => Atomic(db, async () =>
+        admin.MapPost("/finance/request", (ClaimsPrincipal user, AccountingProfile config, ErpDb db) => Atomic(db, async () =>
         {
             var company = user.CompanyId();
-            if (!Enabled(config, company)) return Results.Forbid();
+            if (!Enabled(config, company) || !await Paired(db,company,config)) return Results.Conflict(new { error = "Create a connector key under Tally sync first." });
             var period = Period(config);
             var item = await Scope(db,company).SingleOrDefaultAsync(x => x.Kind == "FinanceRequest" && x.SourceKey == period);
             if (item == null) db.Add(item = new TallyEntry { CompanyId = company, Kind = "FinanceRequest", SourceKey = period, Payload = "" });
@@ -41,13 +41,13 @@ public static partial class TallyPilotRoutes
             return Results.NoContent();
         }));
 
-        app.MapPost("/api/tally/finance", (HttpRequest request, IConfiguration config, ErpDb db, FinancePush input) =>
+        app.MapPost("/api/tally/finance", async Task<IResult> (HttpRequest request, AccountingProfile config, ErpDb db, FinancePush input) =>
         {
             var company = config.GetValue<Guid>("CompanyId");
-            if (!Enabled(config,company) || !Authorized(request,config)) return Task.FromResult<IResult>(Results.Unauthorized());
+            if (!Enabled(config,company) || !await Authorized(request,config,db)) return Results.Unauthorized();
             if (input.Company != config["Tally:Company"] || input.Run == Guid.Empty)
-                return Task.FromResult<IResult>(Results.BadRequest());
-            return Atomic(db, async () =>
+                return Results.BadRequest();
+            return await Atomic(db, async () =>
             {
                 var now = DateTime.UtcNow;
                 var stamp = input.Captured.UtcDateTime;
@@ -90,7 +90,7 @@ public static partial class TallyPilotRoutes
         });
 
         // Preview is stateless and available only in the loopback Windows kit.
-        admin.MapPost("/finance/preview", (ClaimsPrincipal user, IConfiguration config, HttpContext context, PilotFiles input) =>
+        admin.MapPost("/finance/preview", (ClaimsPrincipal user, AccountingProfile config, HttpContext context, PilotFiles input) =>
         {
             context.Response.Headers.CacheControl = "private, no-store";
             if (!Enabled(config,user.CompanyId()) || !config.GetValue<bool>("Tally:LocalPreview") ||
@@ -117,7 +117,7 @@ public static partial class TallyPilotRoutes
             catch (InvalidDataException e) { return Results.BadRequest(new { error = e.Message }); }
         });
 
-        admin.MapGet("/finance", async Task<IResult> (ClaimsPrincipal user, IConfiguration config, ErpDb db, HttpResponse response) =>
+        admin.MapGet("/finance", async Task<IResult> (ClaimsPrincipal user, AccountingProfile config, ErpDb db, HttpResponse response) =>
         {
             response.Headers.CacheControl = "private, no-store";
             var company = user.CompanyId();

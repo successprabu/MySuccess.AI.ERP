@@ -7,6 +7,17 @@ using Microsoft.Extensions.Logging;
 using MySuccess.Domain;
 
 var builder = Host.CreateApplicationBuilder(args);
+if (args.Contains("--azure-test=true"))
+{
+    try { await AzureTest.Configure(builder.Configuration); }
+    catch (Exception e)
+    {
+        Console.Error.WriteLine(e is InvalidOperationException ? e.Message :
+            "Could not verify the ERP connection. Check your internet connection and the key in Tally sync.");
+        Environment.ExitCode = 1;
+        return;
+    }
+}
 builder.Services.AddHostedService<MasterSync>();
 builder.Services.AddHostedService<FinanceSync>();
 await builder.Build().RunAsync();
@@ -35,8 +46,8 @@ sealed class MasterSync(IConfiguration config, ILogger<MasterSync> log, IHostApp
         if (!preview)
         {
             var erp = new Uri(Required("Erp:Url"));
-            if (erp.Scheme != "https" && !(erp.IsLoopback && erp.Scheme == "http"))
-                throw new InvalidOperationException("Use HTTPS for remote ERP.");
+            if (!AzureTest.Allowed(config,erp))
+                throw new InvalidOperationException("Use the approved ERP test endpoint or loopback.");
             var key = Required("Erp:ApiKey");
             if (key.Length < 32) throw new InvalidOperationException("Invalid connector key.");
             api.BaseAddress = erp;
@@ -59,7 +70,7 @@ sealed class MasterSync(IConfiguration config, ILogger<MasterSync> log, IHostApp
         {
             try
             {
-                if (DateTimeOffset.UtcNow < next && (await api.GetFromJsonAsync<Poll>("/api/tally/poll", stop))?.Requested != true)
+                if (DateTimeOffset.UtcNow < next && (await api.GetFromJsonAsync<Poll>("/api/accounting/v1/poll", stop))?.Requested != true)
                     continue;
                 var run = Guid.NewGuid();
                 var started = DateTimeOffset.UtcNow;
@@ -87,7 +98,7 @@ sealed class MasterSync(IConfiguration config, ILogger<MasterSync> log, IHostApp
                 {
                     try
                     {
-                        using var response = await api.PostAsJsonAsync("/api/tally/sync", attempt, stop);
+                        using var response = await api.PostAsJsonAsync("/api/accounting/v1/sync", attempt, stop);
                         response.EnsureSuccessStatusCode();
                         break;
                     }

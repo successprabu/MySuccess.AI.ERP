@@ -14,7 +14,7 @@ public record TallyAttempt(string Company, Guid Run, TallyBatch? Batch, string? 
 
 public static partial class TallyXml
 {
-    public static string MasterRequest(string company, bool customers)
+    public static string MasterRequest(string company, bool customers, bool retryBalance = false)
     {
         var id = customers ? "MySuccessCustomers" : "MySuccessProducts";
         // Match the finance collection protocol. Request each field explicitly.
@@ -26,6 +26,12 @@ public static partial class TallyXml
             new XElement("TYPE", customers ? "Ledger" : "StockItem"),
             methods.Select(m => new XElement("NATIVEMETHOD", m)));
         if (customers) collection.Add(new XElement("CHILDOF", "Sundry Debtors"), new XElement("BELONGSTO", "Yes"));
+        else if (retryBalance)
+        {
+            // Ask Tally for a second representation of the same current quantity.
+            // A blank must remain blank. Do not convert a missing quantity to a number.
+            collection.Add(new XElement("COMPUTE", "MSERPClosing : $String:$ClosingBalance"));
+        }
         return new XElement("ENVELOPE",
             new XElement("HEADER", new XElement("VERSION", 1), new XElement("TALLYREQUEST", "Export"),
                 new XElement("TYPE", "Collection"), new XElement("ID", id)),
@@ -83,7 +89,7 @@ public static partial class TallyXml
         return (candidate, candidate.HasValue ? latest : null);
     }
 
-    public static TallyRow[] ReadMasters(string xml, bool customers, DateOnly today)
+    public static TallyRow[] ReadMasters(string xml, bool customers, DateOnly today, bool retryBalance = false)
     {
         var names = new NameTable();
         var manager = new XmlNamespaceManager(names);
@@ -102,6 +108,19 @@ public static partial class TallyXml
         var tag = customers ? "LEDGER" : "STOCKITEM";
         if (!collection.Elements(tag).Any() && collection.HasElements)
             throw Problem(0, "Unexpected master collection format");
+        if (!customers)
+        {
+            var missing = collection.Elements(tag).Select((e, i) => (e, row: i + 1))
+                .Where(x => string.IsNullOrWhiteSpace(x.e.Element("CLOSINGBALANCE")?.Value) &&
+                    (!retryBalance || string.IsNullOrWhiteSpace(x.e.Element("MSERPCLOSING")?.Value)))
+                .Select(x => x.row).ToArray();
+            if (missing.Length > 0)
+            {
+                var error = Problem(missing[0], $"CLOSINGBALANCE missing ({missing.Length} affected, first rows {string.Join(", ", missing.Take(10))})");
+                error.Data["RetryBalance"] = true;
+                throw error;
+            }
+        }
         var rows = new List<TallyRow>();
         foreach (var node in collection.Elements(tag))
         {
@@ -124,7 +143,16 @@ public static partial class TallyXml
                 continue;
             }
             var unit = Get("BASEUNITS") ?? throw Problem(row, "Missing unit");
-            var qty = Balance(Get("CLOSINGBALANCE"), unit, row, "CLOSINGBALANCE");
+            var raw = Get("CLOSINGBALANCE");
+            if (node.Elements("CLOSINGBALANCE").Skip(1).Any() || (retryBalance && node.Elements("MSERPCLOSING").Skip(1).Any()))
+                throw Problem(row, "Duplicate closing quantity");
+            var alternate = retryBalance ? Get("MSERPCLOSING") : null;
+            var qty = Balance(string.IsNullOrWhiteSpace(raw) ? alternate : raw, unit, row, "CLOSINGBALANCE");
+            if (!string.IsNullOrWhiteSpace(alternate) && !string.IsNullOrWhiteSpace(raw) &&
+                Balance(alternate, unit, row, "Alternate quantity") != qty)
+                throw Problem(row, "Closing quantities disagree");
+            if (string.IsNullOrWhiteSpace(raw) && qty == 0)
+                throw Problem(row, "Only alternate zero returned. Verify the balance in Tally.");
             var price = StandardPrice(node, unit, today);
             var locations = node.Elements("GODOWNDETAILS.LIST").Where(x => x.HasElements || !string.IsNullOrWhiteSpace(x.Value)).Select(x => new LocationStock(
                 x.Element("GODOWNNAME")?.Value.Trim() ?? "", Balance(x.Element("CLOSINGBALANCE")?.Value, unit, row, "Godown CLOSINGBALANCE"))).ToArray();

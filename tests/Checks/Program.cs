@@ -116,3 +116,15 @@ var undated = export.Replace("<DATE>20261201</DATE>", "");
 Check(TallyXml.ReadMasters(undated,false,asOf).Single().Rate == null, "Undated and future rates omitted");
 try { TallyXml.ReadMasters(undated.Replace("600 Nos",""),false,asOf); throw new Exception("Missing quantity accepted"); }
 catch (InvalidDataException) { Check(true,"Missing stock still blocked"); }
+
+var retryStock = export.Replace("<CLOSINGBALANCE>600 Nos</CLOSINGBALANCE>", "<MSERPCLOSING>600 Nos</MSERPCLOSING>").Replace("<GODOWNDETAILS.LIST><GODOWNNAME>Main</GODOWNNAME><MSERPCLOSING>600 Nos</MSERPCLOSING></GODOWNDETAILS.LIST>", "");
+Check(TallyXml.MasterRequest("Test", false, true).Contains("$$String:$ClosingBalance"), "Explicit stock retry");
+Check(TallyXml.ReadMasters(retryStock,false,asOf,true).Single().Quantity == 600, "Tally quantity recheck");
+foreach (var invalid in new[] {retryStock.Replace("600 Nos</MSERPCLOSING>", "</MSERPCLOSING>"),
+    retryStock.Replace("600 Nos</MSERPCLOSING>", "0 Nos</MSERPCLOSING>"),
+    retryStock.Replace("600 Nos</MSERPCLOSING>", "600 kg</MSERPCLOSING>"),
+    export.Replace("</STOCKITEM>", "<MSERPCLOSING>2 Nos</MSERPCLOSING></STOCKITEM>")})
+{
+    try { TallyXml.ReadMasters(invalid,false,asOf,true); throw new Exception("Invalid retry accepted"); }
+    catch (InvalidDataException) { Check(true, "Ambiguous stock retry blocked"); }
+}

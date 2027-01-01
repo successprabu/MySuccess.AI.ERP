@@ -6,7 +6,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using MySuccess.Domain;
 
-Console.WriteLine("MySuccess Tally Connector | 4.3.4 | ERP connection diagnostics");
+Console.WriteLine("MySuccess Tally Connector | 4.3.5 | Stock balance check");
 if (args.Contains("--check-erp=true"))
 {
     try { await AzureTest.Probe(); }
@@ -74,13 +74,13 @@ sealed class MasterSync(IConfiguration config, ILogger<MasterSync> log, IHostApp
             api.DefaultRequestHeaders.Add("X-Connector-Key", key);
         }
 
-        async Task<TallyRow[]> Export(bool customers)
+        async Task<TallyRow[]> Export(bool customers, bool retryBalance = false)
         {
             using var reply = await source.PostAsync(tally,
-                new StringContent(TallyXml.MasterRequest(company, customers), Encoding.UTF8, "text/xml"), stop);
+                new StringContent(TallyXml.MasterRequest(company, customers, retryBalance), Encoding.UTF8, "text/xml"), stop);
             reply.EnsureSuccessStatusCode();
             return TallyXml.ReadMasters(await reply.Content.ReadAsStringAsync(stop), customers,
-                DateOnly.FromDateTime(DateTime.UtcNow.AddMinutes(330)));
+                DateOnly.FromDateTime(DateTime.UtcNow.AddMinutes(330)), retryBalance);
         }
 
         async Task<TallyRow[]?> CheckExport(bool customers)
@@ -88,7 +88,13 @@ sealed class MasterSync(IConfiguration config, ILogger<MasterSync> log, IHostApp
             var label = customers ? "Customers" : "Stock";
             try
             {
-                var rows = await Export(customers);
+                TallyRow[] rows;
+                try { rows = await Export(customers); }
+                catch (InvalidDataException error) when (!customers && error.Data["RetryBalance"] is true)
+                {
+                    log.LogInformation("Stock: {Reason}. Rechecking the full collection with Tally.", error.Data["MasterCheck"]);
+                    rows = await Export(false, true);
+                }
                 log.LogInformation("Master check {Label}: {Count} rows OK", label, rows.Length);
                 if (!customers)
                 {

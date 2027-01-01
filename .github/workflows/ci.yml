@@ -69,10 +69,11 @@ jobs:
           cp pilot/* kit/
           cp -R kit/connector cloud-kit
           cp azure-test/* cloud-kit/
+          test -s cloud-kit/Install-Service.cmd && test -s cloud-kit/Manage-Service.ps1
           test -s cloud-kit/Check-ERP.cmd && test -s cloud-kit/Start-Azure-Test.cmd && test -s cloud-kit/Check-Masters.cmd && test -s cloud-kit/TallyConnector.exe
       - uses: actions/upload-artifact@v4
         with:
-          name: MySuccess-Tally-Azure-Test-4.3.7-win-x64
+          name: MySuccess-Tally-Azure-Test-4.5.0-win-x64
           path: cloud-kit/
           retention-days: 30
       - run: |
@@ -101,3 +102,7 @@ jobs:
       - name: Start the packaged API, connector and mock XML source with LocalDB
         shell: pwsh
         run: ./tests/pilot.ps1
+
+      - name: Verify service lifecycle under LocalService
+        shell: pwsh
+        run: ./tests/service.ps1

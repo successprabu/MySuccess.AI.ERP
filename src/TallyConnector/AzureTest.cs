@@ -3,7 +3,7 @@ using Microsoft.Extensions.Configuration;
 
 internal static class AzureTest
 {
-    const string Origin = "https://mysuccesserpapi-hegbf4ckhqd0h0bq.southindia-01.azurewebsites.net";
+    internal const string Origin = "https://mysuccesserpapi-hegbf4ckhqd0h0bq.southindia-01.azurewebsites.net";
     sealed record Destination(string Provider, string Company, string From, string To);
     static bool verified;
     internal static bool Allowed(IConfiguration config, Uri target) =>
@@ -75,30 +75,40 @@ internal static class AzureTest
         Console.WriteLine();
         if (key.Length != 64 || !key.ToString().All(Uri.IsHexDigit))
             throw new InvalidOperationException("Invalid connector key format.");
-        using var client = Client();
-        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/accounting/v1/connection");
-        request.Headers.Add("X-Connector-Key", key.ToString());
-        using var response = await client.SendAsync(request);
-        response.EnsureSuccessStatusCode();
-        var destination = await response.Content.ReadFromJsonAsync<Destination>();
-        if (destination is not { Provider: "tally", Company: "Bhrama Enterprises", From: "2025-04-01", To: "2026-03-31" })
-            throw new InvalidOperationException("Unexpected provider, company or period. No upload.");
+        await Verify(key.ToString());
         if (checkOnly)
         {
             Console.WriteLine("ERP key accepted for Bhrama Enterprises. Nothing uploaded.");
             return;
         }
+        Set(config,port,key.ToString());
+        Console.WriteLine("Connected to Azure ERP. Open Tally sync and Tally finance. Ctrl+C stops the connector.");
+    }
+
+    internal static async Task Verify(string key, CancellationToken stop = default)
+    {
+        using var client = Client();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/accounting/v1/connection");
+        request.Headers.Add("X-Connector-Key", key);
+        using var response = await client.SendAsync(request, stop);
+        response.EnsureSuccessStatusCode();
+        var destination = await response.Content.ReadFromJsonAsync<Destination>(stop);
+        if (destination is not { Provider: "tally", Company: "Bhrama Enterprises", From: "2025-04-01", To: "2026-03-31" })
+            throw new InvalidOperationException("Unexpected provider, company or period. No upload.");
         verified = true;
-        config["Tally:Company"] = destination.Company;
+    }
+
+    internal static void Set(ConfigurationManager config,int port,string key)
+    {
+        config["Tally:Company"] = "Bhrama Enterprises";
         config["Tally:Url"] = $"http://127.0.0.1:{port}";
         config["Tally:Enabled"] = "true";
         config["Tally:Finance"] = "true";
         config["Tally:Preview"] = "false";
-        config["Tally:From"] = destination.From;
-        config["Tally:To"] = destination.To;
+        config["Tally:From"] = "2025-04-01";
+        config["Tally:To"] = "2026-03-31";
         config["Tally:Minutes"] = "5";
         config["Erp:Url"] = Origin;
-        config["Erp:ApiKey"] = key.ToString();
-        Console.WriteLine("Connected to Azure ERP. Open Tally sync and Tally finance. Ctrl+C stops the connector.");
+        config["Erp:ApiKey"] = key;
     }
 }

@@ -117,7 +117,8 @@ public static class Endpoints
             var enquiries = db.Enquiries.Where(x => x.CompanyId == company);
             var byStatus = await enquiries.GroupBy(x => x.Status)
                 .Select(g => new { Status = g.Key, Count = g.Count() }).ToListAsync();
-            var lastSync = await db.TallyStock.Where(x => x.CompanyId == company)
+            var lastSync = await db.TallyEntries.Where(x => x.CompanyId == company && x.Kind == "MasterCursor")
+                .Select(x => (DateTime?)x.Stamp).SingleOrDefaultAsync() ?? await db.TallyStock.Where(x => x.CompanyId == company)
                 .MaxAsync(x => (DateTime?)x.SyncedAtUtc);
             return new
             {
@@ -137,10 +138,12 @@ public static class Endpoints
                 .Select(x => new { x.Id, x.Stamp, x.Payload }).ToListAsync();
             if (products.Count == 0)
                 return Results.Ok(await db.TallyStock.Where(x => x.CompanyId == company).OrderBy(x => x.Name).Take(500).ToListAsync());
+            var checkedAt = await db.TallyEntries.Where(x => x.CompanyId == company && x.Kind == "MasterCursor")
+                .Select(x => (DateTime?)x.Stamp).SingleOrDefaultAsync();
             return Results.Ok(products.Select(x =>
             {
                 var r = System.Text.Json.JsonSerializer.Deserialize<TallyRow>(x.Payload)!;
-                return new { x.Id, companyId = company, r.Name, r.Unit, r.Quantity, r.BalanceMissing, syncedAtUtc = x.Stamp };
+                return new { x.Id, companyId = company, r.Name, r.Unit, r.Quantity, r.BalanceMissing, syncedAtUtc = checkedAt ?? x.Stamp };
             }).OrderByDescending(r => r.BalanceMissing).ThenBy(r => r.Name).Take(500).ToArray());
         });
 

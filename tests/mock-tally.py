@@ -1,3 +1,4 @@
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import xml.etree.ElementTree as ET
 
@@ -28,11 +29,16 @@ class Handler(BaseHTTPRequestHandler):
             row = ''.join(f'<LEDGER NAME="{name}"><GUID>{key}</GUID><ALTERID>2</ALTERID><PARENT>{group}</PARENT><OPENINGBALANCE>0</OPENINGBALANCE><CLOSINGBALANCE>{amount}</CLOSINGBALANCE></LEDGER>'
                           for name,key,group,amount in [('Buyer','C1','Sundry Debtors',-50),('Sales','S1','Sales Accounts',50),('Vendor','V1','Sundry Creditors','')])
         if kind == 'Voucher':
-            row = ('<VOUCHER><GUID>sale1</GUID><DATE>20250401</DATE><VOUCHERTYPENAME>Sales</VOUCHERTYPENAME>'
+            row = ('<VOUCHER><GUID>sale1</GUID><ALTERID>1</ALTERID><DATE>20250401</DATE><VOUCHERTYPENAME>Sales</VOUCHERTYPENAME>'
                    '<UDF:CUSTOM>ignore</UDF:CUSTOM><ALLLEDGERENTRIES.LIST><LEDGERNAME>Buyer</LEDGERNAME><AMOUNT>-50</AMOUNT></ALLLEDGERENTRIES.LIST>'
                    '<ALLLEDGERENTRIES.LIST><LEDGERNAME>Sales</LEDGERNAME><AMOUNT>50</AMOUNT></ALLLEDGERENTRIES.LIST></VOUCHER>')
         if kind == 'Bill':
             row = '<BILL><NAME>INV1</NAME><LEDGERNAME>Buyer</LEDGERNAME><BILLDATE>20250401</BILLDATE><CLOSINGBALANCE>-50</CLOSINGBALANCE></BILL>'
+        if Path('change.fixture').exists():
+            if kind == 'StockItem':
+                row = row.replace('600 Nos</CLOSINGBALANCE>', '575 Nos</CLOSINGBALANCE>',1)
+            if kind == 'Voucher':
+                row = row.replace('<VOUCHER>','<VOUCHER><ISCANCELLED>Yes</ISCANCELLED>').replace('<ALTERID>1','<ALTERID>2')
         body = ('<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DESC><CMPINFO><LEDGER>3</LEDGER><STOCKITEM>1</STOCKITEM></CMPINFO></DESC><DATA><COLLECTION>' +
                 row + '</COLLECTION></DATA></BODY></ENVELOPE>').encode()
         self.send_response(200)

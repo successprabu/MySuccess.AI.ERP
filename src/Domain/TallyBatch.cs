@@ -12,7 +12,7 @@ public record TallyRow(string Key, string Name, string Group, string? Unit = nul
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     bool BalanceMissing = false);
 public record TallyBatch(string Company, DateTimeOffset Captured, TallyRow[] Products, TallyRow[] Customers);
-public record TallyAttempt(string Company, Guid Run, TallyBatch? Batch, string? Failure);
+public record TallyAttempt(string Company, Guid Run, TallyBatch? Batch, string? Failure, SyncProof? Proof = null);
 
 public static partial class TallyXml
 {

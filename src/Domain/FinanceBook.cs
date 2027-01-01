@@ -2,7 +2,7 @@ namespace MySuccess.Domain.Finance;
 
 public record Bill(string LedgerName, string Name, string BillDate, decimal? ClosingBalance);
 public record FinanceBook(string Company, DateOnly From, DateOnly To, Ledger[] Ledgers, Voucher[] Vouchers, Bill[]? Bills);
-public record FinancePush(Guid Run, string Company, DateTimeOffset Captured, FinanceBook? Book, string? Failure);
+public record FinancePush(Guid Run, string Company, DateTimeOffset Captured, FinanceBook? Book, string? Failure, SyncProof? Proof = null);
 public record LedgerCheck(Ledger Ledger, string Role, decimal Movement, decimal? Difference);
 public record VoucherCheck(Voucher Voucher, string Status, decimal? Value);
 public record Reconciliation(LedgerCheck[] Accounts, VoucherCheck[] Transactions, string BillStatus, Bill[] Bills);

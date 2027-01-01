@@ -160,3 +160,15 @@ foreach (var invalidNative in new[] { "600 kg", "599 Nos" })
     try { TallyXml.ReadMasters(invalidResponse,false,asOf,true,true); throw new Exception("Invalid native accepted"); }
     catch (InvalidDataException) { Check(true, "Invalid or conflicting native remains blocked"); }
 }
+
+var baseline = new TallyBatch("Test",DateTimeOffset.UtcNow,staged,buyers);
+var manifest = SyncIndex.Masters(baseline);
+var reverse = baseline with { Products = staged.Reverse().ToArray(), Captured = baseline.Captured.AddMinutes(1) };
+Check(SyncIndex.Masters(reverse).Root() == manifest.Root(), "Checkpoint stable across ordering and time");
+var adjusted = staged[0] with { Quantity = 28 };
+var patched = SyncIndex.Merge(staged, [adjusted], x => x.Key);
+var updated = SyncIndex.Masters(baseline with { Products = patched });
+Check(updated.Root() != manifest.Root() && patched.Count(r => updated.Changed("P",r.Key,manifest)) == 1, "Single stock change");
+Check(!SyncIndex.Masters(baseline with { Products = staged.Skip(1).ToArray() }).Covers(manifest), "Missing IDs force reconciliation");
+try { SyncIndex.Merge(staged,[adjusted,adjusted],x=>x.Key); throw new Exception("Duplicate delta"); }
+catch (InvalidDataException) { Check(true,"Duplicate patch blocked"); }

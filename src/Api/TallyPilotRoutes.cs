@@ -48,7 +48,8 @@ public static partial class TallyPilotRoutes
             var entries = db.TallyEntries.AsNoTracking().Where(x => x.CompanyId == company);
             var history = await entries.Where(x => x.Kind == "Run").OrderByDescending(x => x.Id).Take(20)
                 .Select(x => new { x.Id, x.Stamp, result = x.Payload }).ToListAsync();
-            var last = await entries.Where(x => x.Kind == "Product").MaxAsync(x => (DateTime?)x.Stamp);
+            var last = await entries.Where(x => x.Kind == "MasterCursor").Select(x => (DateTime?)x.Stamp).SingleOrDefaultAsync()
+                ?? await entries.Where(x => x.Kind == "Product").MaxAsync(x => (DateTime?)x.Stamp);
             var state = await entries.SingleOrDefaultAsync(x => x.Kind == "State");
             var enabled = await Paired(db,company,config);
             var cloud = Cloud(config) && company == config.GetValue<Guid>("CompanyId");
@@ -88,7 +89,7 @@ public static partial class TallyPilotRoutes
         {
             if (!await Authorized(req, config,db)) return Results.Unauthorized();
             if (input.Company != config["Tally:Company"] || input.Run == Guid.Empty) return Results.BadRequest();
-            return await Atomic(db, () => Apply(db, config.GetValue<Guid>("CompanyId"), input));
+            return await Atomic(db, () => Apply(db, config.GetValue<Guid>("CompanyId"), input, config.Provider));
         });
         admin.MapPost("/{id:int}/accept", (int id, AcceptMaster input, ClaimsPrincipal user, ErpDb db, AccountingProfile config) =>
             Atomic(db, async () =>
@@ -97,7 +98,9 @@ public static partial class TallyPilotRoutes
                 var e = await db.TallyEntries.SingleOrDefaultAsync(x => x.CompanyId == company && x.Id == id);
                 if (e == null || !IsMaster(e)) return Results.NotFound();
                 if (company != config.GetValue<Guid>("CompanyId") || e.Stamp != input.Stamp ||
-                    e.Stamp < DateTime.UtcNow.AddMinutes(-Age(config)) ||
+                    !await db.TallyEntries.AnyAsync(x => x.CompanyId == company && x.Kind == "MasterCursor" &&
+                        x.Stamp >= DateTime.UtcNow.AddMinutes(-Age(config)) && x.Accepted == config.Provider) &&
+                        e.Stamp < DateTime.UtcNow.AddMinutes(-Age(config)) ||
                     !await db.TallyEntries.AnyAsync(x => x.CompanyId == company && x.Kind == "State" &&
                         x.Payload == "OK" && x.Accepted == config["Tally:Company"]))
                     return Results.Conflict(new { error = "Sync and refresh before applying this revision." });
@@ -150,7 +153,7 @@ public static partial class TallyPilotRoutes
             }));
     }
 
-    static async Task<IResult> Apply(ErpDb db, Guid company, TallyAttempt input)
+    static async Task<IResult> Apply(ErpDb db, Guid company, TallyAttempt input, string provider)
     {
         var key = input.Run.ToString("N");
         var entries = db.TallyEntries.Where(x => x.CompanyId == company);
@@ -170,12 +173,32 @@ public static partial class TallyPilotRoutes
         if (input.Batch is not { } batch) return Finish(input.Failure == "Invalid" ? "Invalid Tally export" : "Tally unavailable");
         var captured = batch.Captured.UtcDateTime;
         var today = DateOnly.FromDateTime(now.AddMinutes(330));
+        var mark = await entries.SingleOrDefaultAsync(x => x.Kind == "MasterCursor");
+        var existing = await entries.Where(x => x.Kind == "Customer" || x.Kind == "Product").ToListAsync();
+        if (mark != null && (captured <= mark.Stamp || mark.Accepted != provider)) return Finish("Older snapshot or source change blocked");
+        if (batch.Products == null || batch.Customers == null || input.Proof?.KeepBills == true) return Finish("Invalid collections");
+        var sentProducts = batch.Products.Length;
+        var sentCustomers = batch.Customers.Length;
+        var mode = input.Proof?.Basis == null ? "Full" : "Delta";
+        if (input.Proof?.Basis is {} basis)
+        {
+            if (mark == null || mark.Payload != basis) return Finish("Checkpoint mismatch. Full reconciliation required.");
+            try
+            {
+                batch = batch with {
+                    Products = SyncIndex.Merge(existing.Where(x => x.Kind == "Product").Select(Read),batch.Products,x => x.Key),
+                    Customers = SyncIndex.Merge(existing.Where(x => x.Kind == "Customer").Select(Read),batch.Customers,x => x.Key)
+                };
+            }
+            catch (InvalidDataException) { return Finish("Invalid change IDs"); }
+        }
         if (batch.Company != input.Company || captured < now.AddMinutes(-5) || captured > now.AddMinutes(1) ||
             !TallyXml.ValidRows(batch.Products, false, today) || !TallyXml.ValidRows(batch.Customers, true, today))
             return Finish("Invalid company, timestamp, duplicate or incomplete records");
         var unknown = batch.Products.Count(r => r.BalanceMissing);
         if (unknown == batch.Products.Length) return Finish("All stock quantities unknown");
-        var existing = await entries.Where(x => x.Kind == "Customer" || x.Kind == "Product").ToListAsync();
+        var result = SyncIndex.Masters(batch).Root();
+        if (input.Proof != null && input.Proof.Result != result) return Finish("Incomplete changes. Full reconciliation required.");
         if (existing.Any(x => x.Stamp >= captured)) return Finish("Older snapshot blocked");
         var incoming = batch.Products.Select(r => (Kind: "Product", Row: r))
             .Concat(batch.Customers.Select(r => (Kind: "Customer", Row: r))).ToDictionary(x => (x.Kind, x.Row.Key));
@@ -190,16 +213,34 @@ public static partial class TallyPilotRoutes
             if (item.Row.BalanceMissing && !Read(e).BalanceMissing)
                 db.Add(new TallyEntry { CompanyId = company, Kind = "PriorStock", SourceKey = Guid.NewGuid().ToString("N"),
                     Stamp = e.Stamp, Payload = e.Payload });
-            e.Payload = JsonSerializer.Serialize(item.Row);
-            e.Stamp = captured;
+            var json = JsonSerializer.Serialize(item.Row);
+            if (e.Payload != json)
+            {
+                e.Payload = json;
+                e.Stamp = captured;
+            }
             incoming.Remove((e.Kind, e.SourceKey));
         }
         foreach (var item in incoming.Values) db.Add(new TallyEntry { CompanyId = company, Kind = item.Kind,
             SourceKey = item.Row.Key, Payload = JsonSerializer.Serialize(item.Row), Stamp = captured });
-        db.RemoveRange(stock);
-        db.AddRange(batch.Products.Where(r => !r.BalanceMissing).Select(r => new TallyStock { CompanyId = company, Name = r.Name,
+        // Keep stable IDs for unchanged stock. Missing master IDs have already been rejected.
+        var live = batch.Products.Where(r => !r.BalanceMissing).ToDictionary(r => r.Name,StringComparer.OrdinalIgnoreCase);
+        foreach (var old in stock)
+        {
+            if (!live.Remove(old.Name,out var item)) { db.Remove(old); continue; }
+            if (old.Name == item.Name && old.Unit == item.Unit && old.Quantity == item.Quantity) continue;
+            old.Name = item.Name;
+            old.Unit = item.Unit!;
+            old.Quantity = item.Quantity!.Value;
+            old.SyncedAtUtc = captured;
+        }
+        db.AddRange(live.Values.Select(r => new TallyStock { CompanyId = company, Name = r.Name,
             Unit = r.Unit!, Quantity = r.Quantity!.Value, SyncedAtUtc = captured }));
+        if (mark == null) db.Add(mark = new TallyEntry { CompanyId = company, Kind = "MasterCursor", SourceKey = "sync", Payload = "" });
+        mark.Stamp = captured;
+        mark.Accepted = provider;
+        mark.Payload = result;
         state.Accepted = input.Company;
-        return Finish($"OK · {batch.Products.Length} products · {unknown} unknown quantities · {batch.Customers.Length} customers", true);
+        return Finish($"OK · {mode} received {sentProducts} products, {sentCustomers} customers · {batch.Products.Length} products · {unknown} unknown quantities · {batch.Customers.Length} customers", true);
     }
 }

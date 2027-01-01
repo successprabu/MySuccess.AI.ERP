@@ -37,6 +37,26 @@ try {
     if ($finance.report.accounts.Count -ne 3 -or $finance.totals[0].value -ne 50 -or $finance.report.bills[0].closingBalance -ne -50) {
         throw "Finance import failed $($finance.history[0].payload)"
     }
+    function Request-Cycle([string]$masterMatch,[string]$financeMatch) {
+        Invoke-RestMethod "$base/api/tally/pilot/request" -Method Post -Headers $headers
+        Invoke-RestMethod "$base/api/tally/pilot/finance/request" -Method Post -Headers $headers
+        for ($wait=0; $wait -lt 35; $wait++) {
+            Start-Sleep -Seconds 2
+            $m=Invoke-RestMethod "$base/api/tally/pilot/status" -Headers $headers
+            $f=Invoke-RestMethod "$base/api/tally/pilot/finance" -Headers $headers
+            if (!$m.pending -and !$f.pending -and $m.history[0].result -match $masterMatch -and $f.history[0].payload -match $financeMatch) {return}
+        }
+        throw "Unexpected delta: $($m.history[0].result) / $($f.history[0].payload)"
+    }
+    Request-Cycle 'Delta received 0 products, 0 customers' 'Delta received 0 ledgers, 0 vouchers'
+    Set-Content change.fixture 'changed'
+    Request-Cycle 'Delta received 1 products, 0 customers' 'Delta received 0 ledgers, 1 vouchers'
+    $changedStock = Invoke-RestMethod "$base/api/tally/stock" -Headers $headers
+    $changedFinance = Invoke-RestMethod "$base/api/tally/pilot/finance" -Headers $headers
+    if ($changedStock.Count -ne 4 -or $changedStock[1].quantity -ne 575 -or $changedFinance.report.transactions[0].status -ne 'Cancelled') {
+        throw 'Delta was not applied correctly'
+    }
+    Write-Output 'PASS unchanged heartbeat, single stock change and cancelled voucher delta'
     $preview = @{
         summary = '{"company":"Fictional Pilot","from":"2025-04-01","to":"2026-03-31","ledgerCount":1,"voucherCount":1}'
         ledgers = '[{"name":"Example","parent":"Sundry Creditors","guid":"test","openingBalance":0,"closingBalance":null}]'

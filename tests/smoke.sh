@@ -200,6 +200,12 @@ if [[ "${Tally__CloudTest:-}" == true ]]; then
   echo 'PASS stock hold, zero, blocked approval and recovery'
   expect 200 GET /api/tally/stock "" "$ADMIN"
   jq -e '.[0].quantity==590' /tmp/body
+  expect 200 GET /api/tally/pilot/status "" "$ADMIN"
+  last_ok=$(jq -r .last /tmp/body)
+  sync_batch 409 "$(resync '.proof={basis:"stale",result:"forged"} | .batch.products=[] | .batch.customers=[]')"
+  expect 200 GET /api/tally/pilot/status "" "$ADMIN"
+  jq -e --arg t "$last_ok" '.last==$t and .stale' /tmp/body
+  echo 'PASS stale checkpoint rejected'
   expect 200 POST '/api/tally/pilot/key?revoke=true' "" "$ADMIN"
   check_key "$CONNECTOR_KEY" 401
   check_key "$other_key" 200

@@ -6,14 +6,41 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using MySuccess.Domain;
 
-Console.WriteLine("MySuccess Tally Connector | 4.3.7 | Stock review");
+Console.WriteLine("MySuccess Tally Connector | 4.5.0 | Incremental sync");
 if (args.Contains("--check-erp=true"))
 {
     try { await AzureTest.Probe(); }
     catch (Exception e) { Console.Error.WriteLine(AzureTest.Explain(e)); Environment.ExitCode = 1; }
     return;
 }
-var builder = Host.CreateApplicationBuilder(args);
+var service = args.Contains("--service=true");
+var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings {
+    Args = args, ContentRootPath = service ? AppContext.BaseDirectory : Directory.GetCurrentDirectory()
+});
+if (service)
+{
+    if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+    builder.Services.AddWindowsService(o => o.ServiceName = "MySuccessTally");
+    ServiceSetup.Load(builder.Configuration);
+    // The installer verifies SCM startup and DPAPI access without starting either worker.
+    if (args.Contains("--offline-test=true"))
+    {
+        await builder.Build().RunAsync();
+        return;
+    }
+    builder.Services.AddHostedService<VerifyService>();
+}
+if (args.Contains("--enroll=true"))
+{
+    if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+    try
+    {
+        await AzureTest.Configure(builder.Configuration,false);
+        ServiceSetup.Enroll(builder.Configuration);
+    }
+    catch (Exception e) { Console.Error.WriteLine(AzureTest.Explain(e)); Environment.ExitCode = 1; }
+    return;
+}
 var checkKey = args.Contains("--check-key=true");
 if (checkKey)
 {
@@ -48,6 +75,7 @@ sealed class MasterSync(IConfiguration config, ILogger<MasterSync> log, IHostApp
 
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
+        await ServiceSetup.Wait(stop);
         if (!config.GetValue<bool>("Tally:Enabled"))
         {
             log.LogInformation("Tally disabled. No data was read.");
@@ -134,6 +162,7 @@ sealed class MasterSync(IConfiguration config, ILogger<MasterSync> log, IHostApp
             return;
         }
 
+        var cursor = new SyncCursor(config,"masters",log);
         var interval = TimeSpan.FromMinutes(Math.Clamp(config.GetValue("Tally:Minutes", 15), 1, 1440));
         var next = DateTimeOffset.MinValue;
         var failures = 0;
@@ -150,7 +179,7 @@ sealed class MasterSync(IConfiguration config, ILogger<MasterSync> log, IHostApp
                 {
                     var items = (await CheckExport(false))!;
                     var customers = (await CheckExport(true))!;
-                    attempt = new(company, run, new(company, started, items, customers), null);
+                    attempt = cursor.Prepare(new TallyAttempt(company, run, new(company, started, items, customers), null));
                     log.LogInformation("Read {Products} products and {Customers} customers.", items.Length, customers.Length);
                 }
                 catch (Exception ex) when (!stop.IsCancellationRequested)
@@ -163,6 +192,7 @@ sealed class MasterSync(IConfiguration config, ILogger<MasterSync> log, IHostApp
                     try
                     {
                         using var response = await api.PostAsJsonAsync("/api/accounting/v1/sync", attempt, stop);
+                        if (response.StatusCode == System.Net.HttpStatusCode.Conflict) cursor.Reset();
                         response.EnsureSuccessStatusCode();
                         break;
                     }
@@ -172,6 +202,7 @@ sealed class MasterSync(IConfiguration config, ILogger<MasterSync> log, IHostApp
                     }
                 }
                 if (attempt.Batch == null) throw new InvalidDataException();
+                cursor.Commit(started);
                 failures = 0;
                 next = DateTimeOffset.UtcNow + interval;
                 log.LogInformation("ERP accepted sync {Run}.", run);
@@ -180,7 +211,7 @@ sealed class MasterSync(IConfiguration config, ILogger<MasterSync> log, IHostApp
             {
                 failures = Math.Min(5, failures + 1);
                 next = DateTimeOffset.UtcNow.AddSeconds(Math.Min(interval.TotalSeconds, 15 << failures));
-                log.LogWarning("Sync unsuccessful ({Reason}). Retry at {Next}.", ex.GetType().Name, next);
+                log.LogWarning("Sync unsuccessful ({Reason}). Retry at {Next}.", ex is HttpRequestException ? AzureTest.Explain(ex) : ex.GetType().Name, next);
             }
             finally
             {

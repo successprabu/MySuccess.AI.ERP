@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using MySuccess.Domain.Finance;
+using MySuccess.Domain;
 
 namespace MySuccess.Api;
 
@@ -77,15 +78,46 @@ public static partial class TallyPilotRoutes
                 var saved = await rows.SingleOrDefaultAsync(x => x.Kind == "FinanceBook" && x.SourceKey == period);
                 if (saved != null && (saved.Stamp >= stamp || saved.Accepted != input.Company))
                     return Log("Stale snapshot or company changed");
+                var mark = await rows.SingleOrDefaultAsync(x => x.Kind == "FinanceCursor" && x.SourceKey == period);
+                if (mark != null && mark.Accepted != config.Provider) return Log("Source change requires review");
+                if (book.Ledgers == null || book.Vouchers == null) return Log("Missing collections");
+                var priorBook = saved == null ? null : JsonSerializer.Deserialize<FinanceBook>(saved.Payload);
+                var mode = input.Proof?.Basis == null ? "Full" : "Delta";
+                var sentLedgers = book.Ledgers.Length;
+                var sentVouchers = book.Vouchers.Length;
                 Reconciliation report;
-                try { report = Reconcile.Check(book, saved == null ? null : JsonSerializer.Deserialize<FinanceBook>(saved.Payload)); }
+                string result;
+                try
+                {
+                    if (input.Proof?.Basis is {} basis)
+                    {
+                        if (mark == null || mark.Payload != basis || priorBook == null)
+                            return Log("Checkpoint mismatch. Full reconciliation required.");
+                        if (input.Proof.KeepBills && book.Bills != null) return Log("Ambiguous bills");
+                        book = book with {
+                            Ledgers = SyncIndex.Merge(priorBook.Ledgers,book.Ledgers,x => x.Guid),
+                            Vouchers = SyncIndex.Merge(priorBook.Vouchers,book.Vouchers,x => x.Guid),
+                            Bills = input.Proof.KeepBills ? priorBook.Bills : book.Bills
+                        };
+                    }
+                    else if (input.Proof?.KeepBills == true) return Log("Full export needs bill status");
+                    report = Reconcile.Check(book,priorBook);
+                    result = SyncIndex.Finance(book).Root();
+                    if (input.Proof != null && input.Proof.Result != result)
+                        return Log("Incomplete changes. Full reconciliation required.");
+                }
                 catch (InvalidDataException e) { return Log(e.Message); }
+                if (mark == null) db.Add(mark = new TallyEntry { CompanyId = company, Kind = "FinanceCursor",
+                    SourceKey = period, Payload = "" });
+                mark.Stamp = stamp;
+                mark.Accepted = config.Provider;
+                mark.Payload = result;
                 if (saved == null) db.Add(saved = new TallyEntry { CompanyId = company, Kind = "FinanceBook",
                     SourceKey = period, Payload = "" });
                 saved.Stamp = stamp;
                 saved.Accepted = input.Company;
                 saved.Payload = JsonSerializer.Serialize(book);
-                return Log($"OK · {book.Ledgers.Length} ledgers · {book.Vouchers.Length} vouchers · Bills {report.BillStatus}", true);
+                return Log($"OK · {mode} received {sentLedgers} ledgers, {sentVouchers} vouchers · {book.Ledgers.Length} ledgers · {book.Vouchers.Length} vouchers · Bills {report.BillStatus}", true);
             });
         });
 

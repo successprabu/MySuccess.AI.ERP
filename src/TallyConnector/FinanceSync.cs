@@ -1,3 +1,4 @@
+using MySuccess.Domain;
 using System.Globalization;
 using System.Net.Http.Json;
 using Microsoft.Extensions.Configuration;
@@ -10,6 +11,7 @@ sealed class FinanceSync(IConfiguration config, ILogger<FinanceSync> log) : Back
     sealed record Poll(bool Requested);
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
+        await ServiceSetup.Wait(stop);
         if (!config.GetValue<bool>("Tally:Enabled") || !config.GetValue<bool>("Tally:Finance") ||
             config.GetValue("Tally:Preview",true)) return;
         var company = config["Tally:Company"]!.Trim();
@@ -25,6 +27,7 @@ sealed class FinanceSync(IConfiguration config, ILogger<FinanceSync> log) : Back
         using var api = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
             { BaseAddress = target, Timeout = TimeSpan.FromSeconds(60) };
         api.DefaultRequestHeaders.Add("X-Connector-Key",config["Erp:ApiKey"]);
+        var cursor = new SyncCursor(config,"finance",log);
         var reader = new FinanceReader(tally);
         var next = DateTimeOffset.MinValue;
         var failures = 0;
@@ -38,38 +41,59 @@ sealed class FinanceSync(IConfiguration config, ILogger<FinanceSync> log) : Back
                 var stamp = DateTimeOffset.UtcNow;
                 string? failure = "Ledger";
                 FinanceBook? book = null;
+                var unchanged = false;
                 try
                 {
                     var ledgers = FinanceReader.ParseLedgers(await reader.FetchAsync(company,from,to,"Ledger",stop));
                     failure = "Voucher";
-                    var vouchers = FinanceReader.ParseVouchers(await reader.FetchAsync(company,from,to,"Voucher",stop));
+                    var prior = cursor.Prior(stamp);
+                    if (prior != null && prior.Versions.Length > 0)
+                    {
+                        try
+                        {
+                            var list = FinanceReader.ParseVouchers(await reader.FetchAsync(company,from,to,"VoucherIndex",stop));
+                            unchanged = SyncIndex.VoucherVersions(list.ToArray()) == prior.Versions;
+                        }
+                        catch (Exception) when (!stop.IsCancellationRequested)
+                        { log.LogInformation("Voucher index unavailable. Reading full voucher details."); }
+                    }
+                    Voucher[] vouchers = unchanged ? [] :
+                        FinanceReader.ParseVouchers(await reader.FetchAsync(company,from,to,"Voucher",stop)).ToArray();
                     Bill[]? bills = null;
                     try { bills = FinanceReader.ParseBills(await reader.FetchAsync(company,from,to,"Bill",stop)); }
                     catch (Exception) when (!stop.IsCancellationRequested)
                     {
                         log.LogWarning("Bill report unavailable. No balances inferred.");
                     }
-                    book = new(company,from,to,ledgers.ToArray(),vouchers.ToArray(),bills);
+                    book = new(company,from,to,ledgers.ToArray(),vouchers,bills);
                     failure = null;
                 }
                 catch (Exception e) when (!stop.IsCancellationRequested)
                 {
                     if (e is HttpRequestException or TaskCanceledException) failure = "Offline";
                 }
-                var payload = new FinancePush(Guid.NewGuid(),company,stamp,book,failure);
+                FinancePush payload;
+                try { payload = cursor.Prepare(new FinancePush(Guid.NewGuid(),company,stamp,book,failure),unchanged); }
+                catch (InvalidDataException)
+                {
+                    cursor.Reset();
+                    book = null;
+                    payload = new FinancePush(Guid.NewGuid(),company,stamp,null,"Invalid");
+                }
                 using var reply = await api.PostAsJsonAsync("/api/accounting/v1/finance",payload,stop);
+                if (reply.StatusCode == System.Net.HttpStatusCode.Conflict) cursor.Reset();
                 reply.EnsureSuccessStatusCode();
                 if (book == null) throw new InvalidDataException();
+                cursor.Commit(stamp);
                 failures = 0;
                 next = DateTimeOffset.UtcNow.AddMinutes(5);
-                log.LogInformation("Finance snapshot accepted. {Ledgers} ledgers and {Vouchers} vouchers.",
-                    book.Ledgers.Length, book.Vouchers.Length);
+                log.LogInformation("Finance sync accepted {Run}. Voucher details unchanged: {Skipped}.",payload.Run,unchanged);
             }
             catch (Exception e) when (!stop.IsCancellationRequested)
             {
                 failures = Math.Min(5,failures+1);
                 next = DateTimeOffset.UtcNow.AddSeconds(Math.Min(300,15 << failures));
-                log.LogWarning("Finance sync failed ({Reason}). Retry at {Next}.",e.GetType().Name,next);
+                log.LogWarning("Finance sync failed ({Reason}). Retry at {Next}.",e is HttpRequestException ? AzureTest.Explain(e) : e.GetType().Name,next);
             }
         } while (await timer.WaitForNextTickAsync(stop));
     }

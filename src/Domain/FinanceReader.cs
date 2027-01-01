@@ -22,6 +22,7 @@ public sealed class FinanceReader(HttpClient http)
         var methods = type switch
         {
             "Ledger" => new[] { "Name", "Parent", "OpeningBalance", "ClosingBalance", "GUID", "MasterID", "AlterID" },
+            "VoucherIndex" => new[] { "GUID", "AlterID", "Date", "IsCancelled", "IsOptional" },
             "Voucher" => new[] { "GUID", "MasterID", "AlterID", "Date", "VoucherNumber", "VoucherTypeName", "PartyLedgerName", "Narration", "IsCancelled", "IsOptional", "AllLedgerEntries.LedgerName", "AllLedgerEntries.Amount" },
             "Bill" => new[] { "Name", "LedgerName", "Parent", "BillDate", "ClosingBalance" },
             _ => throw new ArgumentOutOfRangeException(nameof(type))
@@ -37,7 +38,7 @@ public sealed class FinanceReader(HttpClient http)
                     new XElement("SVEXPORTFORMAT", "$$SysName:XML")),
                 new XElement("TDL", new XElement("TDLMESSAGE",
                     new XElement("COLLECTION", new XAttribute("NAME", id), new XAttribute("ISMODIFY", "No"),
-                        new XElement("TYPE", type), methods.Select(m => new XElement("NATIVEMETHOD", m))))))))
+                        new XElement("TYPE", type == "VoucherIndex" ? "Voucher" : type), methods.Select(m => new XElement("NATIVEMETHOD", m))))))))
             .ToString(SaveOptions.DisableFormatting);
     }
 

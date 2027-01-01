@@ -99,3 +99,20 @@ foreach (var customers in new[] { true, false })
             message.Contains("GUID"), "Reject unknown or conflicting identity"); }
     }
 }
+
+foreach (var date in new[] { "2026-12-01", "1-Dec-2026" })
+    Check(TallyXml.ReadMasters(export.Replace("20261201",date),false,asOf).Single().Rate == 10, "Explicit price date");
+foreach (var extra in new[] { "<RATE>99/Nos</RATE>", "<DATE>01/02/26</DATE><RATE>99</RATE>",
+    "<DATE>20261201</DATE><RATE>11</RATE>", "<DATE>20261202</DATE><RATE>11/kg</RATE>",
+    "<DATE>20261202</DATE><RATE>0</RATE>", "<DATE>20261202</DATE>", "<DATE>20261202</DATE><RATE>2.001</RATE>" })
+{
+    var xml = export.Replace("</STOCKITEM>", $"<STANDARDPRICELIST.LIST>{extra}</STANDARDPRICELIST.LIST></STOCKITEM>");
+    var stock = TallyXml.ReadMasters(xml, false, asOf).Single();
+    Check(stock.Quantity == 600 && stock.Rate == null && stock.From == null, "Unverified schedule leaves price unset");
+}
+var emptyLists = export.Replace("</STOCKITEM>", "<STANDARDPRICELIST.LIST/><GODOWNDETAILS.LIST/></STOCKITEM>");
+Check(TallyXml.ReadMasters(emptyLists,false,asOf).Single().Rate == 10, "Empty list placeholders");
+var undated = export.Replace("<DATE>20261201</DATE>", "");
+Check(TallyXml.ReadMasters(undated,false,asOf).Single().Rate == null, "Undated and future rates omitted");
+try { TallyXml.ReadMasters(undated.Replace("600 Nos",""),false,asOf); throw new Exception("Missing quantity accepted"); }
+catch (InvalidDataException) { Check(true,"Missing stock still blocked"); }

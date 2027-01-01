@@ -6,7 +6,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using MySuccess.Domain;
 
-Console.WriteLine("MySuccess Tally Connector | 4.3.2 | Native master fields");
+Console.WriteLine("MySuccess Tally Connector | 4.3.3 | Optional price checks");
 var builder = Host.CreateApplicationBuilder(args);
 if (args.Contains("--check-masters=true"))
 {
@@ -78,6 +78,12 @@ sealed class MasterSync(IConfiguration config, ILogger<MasterSync> log, IHostApp
             {
                 var rows = await Export(customers);
                 log.LogInformation("Master check {Label}: {Count} rows OK", label, rows.Length);
+                if (!customers)
+                {
+                    var missing = rows.Count(r => r.Rate == null);
+                    if (missing > 0)
+                        log.LogInformation("Price review: {Count} stock items have no verified standard price. Admin review required.", missing);
+                }
                 return rows;
             }
             catch (Exception ex) when (!stop.IsCancellationRequested)

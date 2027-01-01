@@ -1,4 +1,4 @@
-Version 4.3.2 - Extract all files to a fresh folder. Start with Check-Masters.cmd on port 9000. Only start Azure sync after checking both master counts against Tally.
+Version 4.3.3 - Extract all files to a fresh folder. Start with Check-Masters.cmd on port 9000. Only start Azure sync after checking both master counts against Tally.
 
 MySuccess ERP | Windows x64 | Azure SQL test
 Use only the fictional company Bhrama Enterprises (1 Apr 2025 to 31 Mar 2026).
@@ -18,3 +18,5 @@ No LocalDB, SQL password, .NET installation or inbound internet port is required
 Stock and financial snapshots upload to Azure every five minutes. The worker never
 writes to Tally. No reminders are sent. Do not connect a client's company or erase
 data during testing. Keep the key out of screenshots, source control and chat.
+
+Price review means the suggested selling price is unavailable. An administrator must check and approve the price before accepting a product. Verify stock and customer counts before sync.

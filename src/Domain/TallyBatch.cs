@@ -54,6 +54,35 @@ public static partial class TallyXml
         return error;
     }
 
+    // A rate is only a review suggestion. An unknown date may supersede a valid
+    // price, so do not fall back to an older rate when the schedule is unclear.
+    private static (decimal? Rate, DateOnly? From) StandardPrice(XElement node, string unit, DateOnly today)
+    {
+        DateOnly? latest = null;
+        decimal? candidate = null;
+        foreach (var entry in node.Elements("STANDARDPRICELIST.LIST"))
+        {
+            if (!entry.HasElements && string.IsNullOrWhiteSpace(entry.Value)) continue;
+            var dates = entry.Elements("DATE").Take(2).ToArray();
+            if (dates.Length != 1 || dates[0].HasElements ||
+                !DateOnly.TryParseExact(dates[0].Value.Trim(), ["yyyyMMdd", "yyyy-MM-dd", "d-MMM-yyyy"],
+                    CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+                return (null, null);
+            if (date > today || date < latest) continue;
+            if (date == latest) { candidate = null; continue; }
+            latest = date;
+            candidate = null;
+            var rates = entry.Elements("RATE").Take(2).ToArray();
+            if (rates.Length != 1 || rates[0].HasElements) continue;
+            var parts = rates[0].Value.Split('/', StringSplitOptions.TrimEntries);
+            if (parts.Length > 2 || (parts.Length == 2 && !string.Equals(parts[1], unit, StringComparison.OrdinalIgnoreCase)) ||
+                !decimal.TryParse(parts[0], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var rate) ||
+                rate <= 0 || rate > 1000000000 || decimal.Round(rate, 2) != rate) continue;
+            candidate = rate;
+        }
+        return (candidate, candidate.HasValue ? latest : null);
+    }
+
     public static TallyRow[] ReadMasters(string xml, bool customers, DateOnly today)
     {
         var names = new NameTable();
@@ -96,25 +125,11 @@ public static partial class TallyXml
             }
             var unit = Get("BASEUNITS") ?? throw Problem(row, "Missing unit");
             var qty = Balance(Get("CLOSINGBALANCE"), unit, row, "CLOSINGBALANCE");
-            // A standard selling rate is a candidate only. Never substitute cost or a future price.
-            var prices = new List<(DateOnly Date, decimal Amount)>();
-            foreach (var p in node.Elements("STANDARDPRICELIST.LIST"))
-            {
-                if (!DateOnly.TryParseExact(p.Element("DATE")?.Value.Trim(), "yyyyMMdd", CultureInfo.InvariantCulture,
-                    DateTimeStyles.None, out var date)) throw Problem(row, "Unverified price date");
-                if (date > today) continue;
-                var parts = (p.Element("RATE")?.Value ?? "").Split('/', StringSplitOptions.TrimEntries);
-                if (parts.Length > 2 || (parts.Length == 2 && !string.Equals(parts[1], unit, StringComparison.OrdinalIgnoreCase)) ||
-                    !decimal.TryParse(parts[0], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var rate))
-                    throw Problem(row, "Unverified price");
-                prices.Add((date, rate));
-            }
-            var last = prices.OrderByDescending(x => x.Date).FirstOrDefault();
-            if (prices.Count(x => x.Date == last.Date) > 1) throw Problem(row, "Ambiguous price");
-            var locations = node.Elements("GODOWNDETAILS.LIST").Select(x => new LocationStock(
+            var price = StandardPrice(node, unit, today);
+            var locations = node.Elements("GODOWNDETAILS.LIST").Where(x => x.HasElements || !string.IsNullOrWhiteSpace(x.Value)).Select(x => new LocationStock(
                 x.Element("GODOWNNAME")?.Value.Trim() ?? "", Balance(x.Element("CLOSINGBALANCE")?.Value, unit, row, "Godown CLOSINGBALANCE"))).ToArray();
-            rows.Add(new(key, name, group, unit, qty, Rate: prices.Count == 0 ? null : last.Amount,
-                From: prices.Count == 0 ? null : last.Date, Locations: locations));
+            rows.Add(new(key, name, group, unit, qty, Rate: price.Rate,
+                From: price.From, Locations: locations));
         }
         if (Validate(rows.ToArray(), customers, today) is { } issue) throw issue;
         return rows.ToArray();

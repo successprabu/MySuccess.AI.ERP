@@ -11,7 +11,7 @@ class Handler(BaseHTTPRequestHandler):
         if root.findtext('HEADER/ID') in ('MySuccessProducts', 'MySuccessCustomers'):
             assert 'GUID' in [m.text for m in root.findall('.//COLLECTION/NATIVEMETHOD')]
         row = ('<STOCKITEM NAME="Bolt"><GUID>P1</GUID><BASEUNITS>Nos</BASEUNITS>'
-               '<CLOSINGBALANCE>600 Nos</CLOSINGBALANCE></STOCKITEM>' if kind == 'StockItem'
+               '<CLOSINGBALANCE>600 Nos</CLOSINGBALANCE><STANDARDPRICELIST.LIST><RATE>80/Nos</RATE></STANDARDPRICELIST.LIST></STOCKITEM>' if kind == 'StockItem'
                else '<LEDGER NAME="Buyer"><GUID>C1</GUID><PARENT>Sundry Debtors</PARENT></LEDGER>')
         if kind == 'Ledger' and root.findtext('HEADER/ID') == 'MySuccessLedgerExport':
             row = ''.join(f'<LEDGER NAME="{name}"><GUID>{key}</GUID><ALTERID>2</ALTERID><PARENT>{group}</PARENT><OPENINGBALANCE>0</OPENINGBALANCE><CLOSINGBALANCE>{amount}</CLOSINGBALANCE></LEDGER>'

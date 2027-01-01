@@ -36,7 +36,7 @@ public static class Quotations
         db.Enquiries.Include(e => e.Customer).Include(e => e.Lines).ThenInclude(l => l.Product)
             .SingleOrDefaultAsync(e => e.CompanyId == company && e.Id == id);
 
-    private static QuoteSheet? Price(Enquiry e, DateOnly until, decimal tax)
+    internal static QuoteSheet? Price(Enquiry e, DateOnly until, decimal tax)
     {
         if (e.Customer is not { IsActive: true } c || c.CompanyId != e.CompanyId || e.Lines.Count == 0 ||
             e.Lines.Any(l => l.Product is not { IsActive: true, Price: > 0 } p ||

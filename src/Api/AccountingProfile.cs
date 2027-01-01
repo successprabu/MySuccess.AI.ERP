@@ -29,6 +29,13 @@ public sealed class AccountingProfile(IConfiguration configuration)
                 .Select(x => x.CompanyId).Take(2).ToListAsync(http.RequestAborted);
             if (ids.Count == 1) company = ids[0];
         }
+        SelectCompany(company);
+    }
+
+    // Call only with a company obtained from validated claims or a scoped integration key.
+    internal void SelectCompany(Guid company)
+    {
+        if (!root.GetValue<bool>("Tally:CloudTest")) return;
         if (company != Guid.Empty && company == root.GetValue<Guid>("CompanyId")) return;
 
         var source = root.GetSection($"Accounting:Sources:{company:N}");

@@ -81,7 +81,7 @@ next_stamp() {
   echo "$tick" > "$fixture_clock"
   date -u -d "@$tick" +%FT%TZ
 }
-batch=$(jq -nc --arg run "$(cat /proc/sys/kernel/random/uuid)" --arg at "$(next_stamp)" '{company:"Pilot",run:$run,batch:{company:"Pilot",captured:$at,products:[{key:"b1",name:"Test bolt",group:"Parts",unit:"Nos",quantity:600,rate:12,from:"2026-01-01"}],customers:[{key:"c1",name:"Test buyer",group:"Sundry Debtors",email:"buyer@example.com"}]}}')
+batch=$(jq -nc --arg run "$(cat /proc/sys/kernel/random/uuid)" --arg at "$(next_stamp)" '{company:"Pilot",run:$run,batch:{company:"Pilot",captured:$at,products:[{key:"b1",name:"Test bolt",group:"Parts",unit:"Nos",quantity:600,rate:12,from:"2026-01-01"}],customers:[{key:"c1",name:"Test buyer",group:"Sundry Debtors",email:"other@example.com"}]}}')
 expect 403 GET /api/tally/pilot/status "" "$VIEWER"
 expect 204 POST /api/tally/pilot/request "" "$ADMIN"
 expect 401 POST /api/tally/sync "$batch"
@@ -171,6 +171,7 @@ if [[ "${Tally__CloudTest:-}" == true ]]; then
   expect 200 GET "/api/quotations/readiness/$ID" "" "$ADMIN"
   jq -e '.ready==false and (.reason|contains("price approval"))' /tmp/body
   age_test 44640 "'PriceCheck'"
+  source tests/mail.sh
   echo 'PASS missed reports and expired price checks'
 fi
 expect 200 POST /api/quotations/draft "$(jq -c '.previousRevision=1' <<<"$draft")" "$ADMIN"
@@ -227,6 +228,10 @@ if [[ "${Tally__CloudTest:-}" == true ]]; then
   scoped "$OTHER" 00000000-0000-0000-0000-000000000001 /api/users 403
   scoped "$ADMIN" 22222222-2222-2222-2222-222222222222 /api/tally/pilot/finance 403
   echo 'PASS company switch and cross-client denials'
+  expect 200 GET /api/mail-agent/inbox "" "$OTHER"
+  jq -e '.settings==null and (.rows|length)==0' /tmp/body
+  expect 404 POST "/api/mail-agent/$mail_row/review" "$decision" "$OTHER"
+  expect 409 POST /api/mail-agent/configure "$mail_policy" "$OTHER"
   expect 409 POST "$preview_path" "$preview_body" "$OTHER"
   expect 404 GET "/api/quotations/readiness/$ID" "" "$OTHER"
   expect 404 GET "/api/quotations/$Q/pdf" "" "$OTHER"

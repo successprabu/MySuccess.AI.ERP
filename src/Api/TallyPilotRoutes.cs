@@ -12,7 +12,7 @@ namespace MySuccess.Api;
 public record AcceptMaster(DateTime Stamp, int? TargetId, string? Sku, decimal? Price);
 public static partial class TallyPilotRoutes
 {
-    static async Task<IResult> Atomic(ErpDb db, Func<Task<IResult>> action)
+    internal static async Task<IResult> Atomic(ErpDb db, Func<Task<IResult>> action)
     {
         try
         {

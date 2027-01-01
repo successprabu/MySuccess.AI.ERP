@@ -6,6 +6,14 @@ on:
 permissions:
   contents: read
 jobs:
+  workflow-import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Import inactive workflow in disposable n8n
+        run: |
+          docker run --rm --network none -e N8N_DIAGNOSTICS_ENABLED=false -v "$PWD/automation/n8n:/fixtures:ro" n8nio/n8n:stable import:workflow --input=/fixtures/WF-01-gmail.json
   test:
     runs-on: ubuntu-latest
     services:
@@ -57,6 +65,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - run: node tests/mail-workflow.cjs
       - run: npm ci --no-audit --no-fund && npm run build
         working-directory: web
 

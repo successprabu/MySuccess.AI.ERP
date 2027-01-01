@@ -1,4 +1,5 @@
 import { Component, OnInit, computed, input, signal } from '@angular/core';
+import { MailInbox } from './mail-inbox';
 import { api, day, ist } from './api';
 
 export interface Enquiry {
@@ -16,11 +17,13 @@ interface Option { id: number; name: string; sku?: string; isActive: boolean; }
 
 @Component({
   selector: 'erp-enquiries',
+  imports: [MailInbox],
   template: `
     <h1>Enquiries</h1>
     <p>Set a reviewed enquiry to Open, then select it in Quotations. Approval marks it Quoted.</p>
     @if(error()){<p role="alert">{{error()}}</p>}
     @if(canWrite()){
+      <erp-mail-inbox [admin]="roles().includes('Admin')" (changed)="load()"/>
       <form class="panel" #form (submit)="$event.preventDefault(); save(form)">
         <div class="row">
           <label>Customer<select name="customerId" required>

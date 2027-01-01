@@ -123,3 +123,5 @@ Check-ERP.cmd runs the unauthenticated readiness and route checks, followed by o
 4.3.5 retries the complete stock collection once on absent closing quantities. No partial merge. Reject empty, conflicting, wrong-unit and alternate-only zero results. Verify the test company's counts and quantities before starting Azure sync.
 
 4.3.6 supports explicit BalanceMissing on individual stock rows only after retrying the full set. Preserve every source key. Block approval and allocation for unknown balances. Do not interpret them as zero. Keep previous verified quantities in PriorStock on transition and omit unknowns from the current numeric projection. Reject unmarked nulls, all-unknown snapshots, conflicts and missing IDs. Test recovery and tenant isolation.
+
+4.3.7 treats the alternate closing balance as optional display text. Preserve a valid native balance if the alternate cannot be parsed. Unusable alternate-only values remain unknown in review mode. Keep rejecting malformed native quantities and conflicting comparable balances.

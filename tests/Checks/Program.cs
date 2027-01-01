@@ -138,3 +138,25 @@ Check(staged.Length == 18 && staged.Count(x => x.BalanceMissing && x.Quantity ==
     staged[0].Quantity == 0 && !staged[0].BalanceMissing, "Six unknown quantities distinct from explicit zero");
 Check(!TallyXml.ValidRows([staged[2] with { Quantity = 5 }],false,asOf), "Unknown cannot carry a quantity");
 Check(!TallyXml.ValidRows([staged[2] with { BalanceMissing = false }],false,asOf), "Accidental null rejected");
+
+var formattedRetry = mixed.Replace("</STOCKITEM>", "<MSERPCLOSING>display only</MSERPCLOSING></STOCKITEM>");
+var checkedRows = TallyXml.ReadMasters(formattedRetry, false, asOf, true, true);
+Check(checkedRows.Length == 18 && checkedRows.Count(r => r.BalanceMissing) == 6 &&
+    checkedRows.Select(r => r.Quantity).SequenceEqual(staged.Select(r => r.Quantity)),
+    "Formatted alternate does not block 12 native balances or change six unknowns");
+foreach (var display in new[] { "600 kg", "600.0000Nos", "600 Nos Dr", "not a quantity" })
+{
+    var native = export.Replace("</STOCKITEM>", $"<MSERPCLOSING>{display}</MSERPCLOSING></STOCKITEM>");
+    Check(TallyXml.ReadMasters(native,false,asOf,true,true).Single().Quantity == 600,
+        "Native stock preserved on unusable alternate");
+    var noNative = retryStock.Replace("600 Nos</MSERPCLOSING>", display + "</MSERPCLOSING>");
+    var held = TallyXml.ReadMasters(noNative,false,asOf,true,true).Single();
+    Check(held.Quantity == null && held.BalanceMissing, "Unusable alternate alone stays unknown");
+}
+foreach (var invalidNative in new[] { "600 kg", "599 Nos" })
+{
+    var invalidResponse = export.Replace("600 Nos",invalidNative)
+        .Replace("</STOCKITEM>", "<MSERPCLOSING>600 Nos</MSERPCLOSING></STOCKITEM>");
+    try { TallyXml.ReadMasters(invalidResponse,false,asOf,true,true); throw new Exception("Invalid native accepted"); }
+    catch (InvalidDataException) { Check(true, "Invalid or conflicting native remains blocked"); }
+}

@@ -1,4 +1,4 @@
-Version 4.3.6 - Extract all files to a fresh folder. Start with Check-Masters.cmd on port 9000. Only start Azure sync after checking both master counts against Tally.
+Version 4.3.7 - Extract all files to a fresh folder. Start with Check-Masters.cmd on port 9000. Only start Azure sync after checking both master counts against Tally.
 
 MySuccess ERP | Windows x64 | Azure SQL test
 Use only the fictional company Bhrama Enterprises (1 Apr 2025 to 31 Mar 2026).
@@ -26,3 +26,5 @@ Check-ERP.cmd checks public readiness and the expected HTTP 401 without a key. C
 4.3.5 retries a missing closing quantity with a read-only Tally expression. If stock still fails, verify the listed export rows in Tally. Do not assume blank means zero.
 
 4.3.6 stages individual unknown quantities after a full retry. Check the total product count and customer count. If they match Tally, run Start-Azure-Test.cmd. Tally sync lists unknown quantities first. Compare these names with Stock Summary. Never assume blank means zero. Verify corrected balances on the next sync before approving those items.
+
+4.3.7 preserves the native quantity when alternate display text cannot be parsed. Verify counts against Stock Summary before syncing. Items without a reliable quantity remain blocked for review.

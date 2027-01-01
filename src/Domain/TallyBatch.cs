@@ -46,11 +46,16 @@ public static partial class TallyXml
     private static decimal Balance(string? value, string unit, int row, string field)
     {
         if (string.IsNullOrWhiteSpace(value)) throw Problem(row, field + " missing");
-        var m = Regex.Match(value?.Trim() ?? "", @"^(-?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,2}(?:,[0-9]{2})+,[0-9]{3})(?:\.[0-9]{1,3}0*)?)(?:\s+(.+))?$",
+        return ParseQuantity(value, unit) ?? throw Problem(row, field + " format or unit mismatch");
+    }
+
+    private static decimal? ParseQuantity(string value, string unit)
+    {
+        var m = Regex.Match(value.Trim(), @"^(-?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,2}(?:,[0-9]{2})+,[0-9]{3})(?:\.[0-9]{1,3}0*)?)(?:\s+(.+))?$",
             RegexOptions.None, TimeSpan.FromMilliseconds(250));
         if (!m.Success || (m.Groups[2].Success && !unit.Equals(m.Groups[2].Value, StringComparison.OrdinalIgnoreCase))
             || !decimal.TryParse(m.Groups[1].Value, NumberStyles.Number, CultureInfo.InvariantCulture, out var quantity))
-            throw Problem(row, field + " format or unit mismatch");
+            return null;
         return quantity;
     }
 
@@ -149,16 +154,21 @@ public static partial class TallyXml
             if (node.Elements("CLOSINGBALANCE").Skip(1).Any() || (retryBalance && node.Elements("MSERPCLOSING").Skip(1).Any()))
                 throw Problem(row, "Duplicate closing quantity");
             var alternate = retryBalance ? Get("MSERPCLOSING") : null;
-            var value = string.IsNullOrWhiteSpace(raw) ? alternate : raw;
-            decimal? qty = stageUnknown && string.IsNullOrWhiteSpace(value)
-                ? null : Balance(value, unit, row, "CLOSINGBALANCE");
-            if (!string.IsNullOrWhiteSpace(alternate) && !string.IsNullOrWhiteSpace(raw) &&
-                Balance(alternate, unit, row, "Alternate quantity") != qty)
-                throw Problem(row, "Closing quantities disagree");
-            if (string.IsNullOrWhiteSpace(raw) && qty == 0)
+            // MSERPCLOSING is display text and can contain formatting not present in
+            // the native field. Compare only usable values. Never repair invalid native data.
+            var fallback = string.IsNullOrWhiteSpace(alternate) ? null : ParseQuantity(alternate, unit);
+            decimal? qty;
+            if (!string.IsNullOrWhiteSpace(raw))
             {
-                if (!stageUnknown) throw Problem(row, "Only alternate zero returned. Verify the balance in Tally.");
-                qty = null;
+                qty = Balance(raw, unit, row, "CLOSINGBALANCE");
+                if (fallback.HasValue && fallback != qty)
+                    throw Problem(row, "Closing quantities disagree");
+            }
+            else
+            {
+                qty = fallback == 0 ? null : fallback;
+                if (!stageUnknown && qty == null)
+                    throw Problem(row, "CLOSINGBALANCE missing or alternate unverified");
             }
             var price = StandardPrice(node, unit, today);
             var locations = qty == null ? null : node.Elements("GODOWNDETAILS.LIST").Where(x => x.HasElements || !string.IsNullOrWhiteSpace(x.Value)).Select(x => new LocationStock(

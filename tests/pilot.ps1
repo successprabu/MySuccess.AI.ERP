@@ -26,7 +26,7 @@ try {
     }
     if (!$status.last -or $status.stale) { throw 'Worker failed to import' }
     $stock = Invoke-RestMethod "$base/api/tally/stock" -Headers $headers
-    if ($stock.Count -ne 4 -or !$stock[0].balanceMissing -or $null -ne $stock[0].quantity -or $stock[3].quantity -ne 600) { throw 'Wrong stock' }
+    if ($stock.Count -ne 4 -or !$stock[0].balanceMissing -or $null -ne $stock[0].quantity -or $stock[1].name -ne 'Bolt' -or $stock[1].quantity -ne 600 -or $stock[3].quantity -ne 600) { throw 'Wrong stock' }
     $buyers = Invoke-RestMethod "$base/api/tally/pilot/masters?kind=Customer&page=0" -Headers $headers
     if ($buyers.rows[0].row.name -ne 'Buyer') { throw 'Wrong customer' }
     for ($i=0; $i -lt 25; $i++) {

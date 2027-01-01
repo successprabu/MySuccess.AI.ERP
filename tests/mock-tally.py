@@ -17,9 +17,13 @@ class Handler(BaseHTTPRequestHandler):
             first = row + row.replace('Bolt','Cable').replace('P1','P2')
             row = row.replace('Bolt','Wire').replace('P1','P3')
             alternate = root.findtext('.//COLLECTION/COMPUTE') or ''
+            if alternate:
+                first = first.replace('</STOCKITEM>', '<MSERPCLOSING>600 Nos Dr</MSERPCLOSING></STOCKITEM>')
             row = first + row.replace('<CLOSINGBALANCE>600 Nos</CLOSINGBALANCE>',
                               '<MSERPCLOSING>600 Nos</MSERPCLOSING>' if '$$String:$ClosingBalance' in alternate else '')
             row += '<STOCKITEM NAME="Unknown"><GUID>P4</GUID><BASEUNITS>Nos</BASEUNITS></STOCKITEM>'
+            if alternate:
+                row = row.replace('<GUID>P4</GUID>', '<GUID>P4</GUID><MSERPCLOSING>unavailable</MSERPCLOSING>')
         if kind == 'Ledger' and root.findtext('HEADER/ID') == 'MySuccessLedgerExport':
             row = ''.join(f'<LEDGER NAME="{name}"><GUID>{key}</GUID><ALTERID>2</ALTERID><PARENT>{group}</PARENT><OPENINGBALANCE>0</OPENINGBALANCE><CLOSINGBALANCE>{amount}</CLOSINGBALANCE></LEDGER>'
                           for name,key,group,amount in [('Buyer','C1','Sundry Debtors',-50),('Sales','S1','Sales Accounts',50),('Vendor','V1','Sundry Creditors','')])

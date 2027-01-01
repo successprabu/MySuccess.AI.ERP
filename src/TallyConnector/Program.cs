@@ -6,7 +6,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using MySuccess.Domain;
 
-Console.WriteLine("MySuccess Tally Connector | 4.3.6 | Stock review");
+Console.WriteLine("MySuccess Tally Connector | 4.3.7 | Stock review");
 if (args.Contains("--check-erp=true"))
 {
     try { await AzureTest.Probe(); }

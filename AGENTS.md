@@ -117,3 +117,5 @@ Use Check-Masters.cmd for the Bhrama test on port 9000. It checks both collectio
 4.3.2 requests individual NATIVEMETHOD fields for stock and customers. Only direct master records in the returned collection are data. Ignore CMPINFO counts. Reject missing or conflicting GUIDs. Never invent a source identity or substitute MasterID, name or row number.
 
 4.3.3 keeps verified stock when an optional Tally selling price is unavailable. Leave Rate and From null for an unknown date or ambiguous/invalid current rate. Never fall back to zero, cost, or a superseded price. Require an approved ERP selling price before accepting a product. Mandatory master and quantity checks remain blocking.
+
+Check-ERP.cmd runs the unauthenticated readiness and route checks, followed by optional key-only verification. Neither check starts workers. Never log keys, headers or response bodies. Distinguish an expected anonymous HTTP 401 from a rejected submitted key.

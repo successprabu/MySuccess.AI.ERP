@@ -69,10 +69,10 @@ jobs:
           cp pilot/* kit/
           cp -R kit/connector cloud-kit
           cp azure-test/* cloud-kit/
-          test -s cloud-kit/Start-Azure-Test.cmd && test -s cloud-kit/Check-Masters.cmd && test -s cloud-kit/TallyConnector.exe
+          test -s cloud-kit/Check-ERP.cmd && test -s cloud-kit/Start-Azure-Test.cmd && test -s cloud-kit/Check-Masters.cmd && test -s cloud-kit/TallyConnector.exe
       - uses: actions/upload-artifact@v4
         with:
-          name: MySuccess-Tally-Azure-Test-4.3.3-win-x64
+          name: MySuccess-Tally-Azure-Test-4.3.4-win-x64
           path: cloud-kit/
           retention-days: 30
       - run: |
@@ -94,6 +94,10 @@ jobs:
         with:
           name: MySuccess-Tally-Finance-4.2-win-x64
           path: kit
+      - name: Read-only Azure ERP readiness check without credentials
+        if: github.ref == 'refs/heads/phase-4/connection-checks'
+        shell: pwsh
+        run: ./kit/connector/TallyConnector.exe --check-erp=true
       - name: Start the packaged API, connector and mock XML source with LocalDB
         shell: pwsh
         run: ./tests/pilot.ps1

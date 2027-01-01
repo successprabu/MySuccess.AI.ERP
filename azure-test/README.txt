@@ -1,4 +1,4 @@
-Version 4.3.3 - Extract all files to a fresh folder. Start with Check-Masters.cmd on port 9000. Only start Azure sync after checking both master counts against Tally.
+Version 4.3.4 - Extract all files to a fresh folder. Start with Check-Masters.cmd on port 9000. Only start Azure sync after checking both master counts against Tally.
 
 MySuccess ERP | Windows x64 | Azure SQL test
 Use only the fictional company Bhrama Enterprises (1 Apr 2025 to 31 Mar 2026).
@@ -20,3 +20,5 @@ writes to Tally. No reminders are sent. Do not connect a client's company or era
 data during testing. Keep the key out of screenshots, source control and chat.
 
 Price review means the suggested selling price is unavailable. An administrator must check and approve the price before accepting a product. Verify stock and customer counts before sync.
+
+Check-ERP.cmd checks public readiness and the expected HTTP 401 without a key. Choose Y to verify the active key privately. A 401 in the key check means the key was rejected. No Tally data is read or uploaded during these checks.

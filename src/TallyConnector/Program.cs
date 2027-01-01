@@ -6,8 +6,21 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using MySuccess.Domain;
 
-Console.WriteLine("MySuccess Tally Connector | 4.3.3 | Optional price checks");
+Console.WriteLine("MySuccess Tally Connector | 4.3.4 | ERP connection diagnostics");
+if (args.Contains("--check-erp=true"))
+{
+    try { await AzureTest.Probe(); }
+    catch (Exception e) { Console.Error.WriteLine(AzureTest.Explain(e)); Environment.ExitCode = 1; }
+    return;
+}
 var builder = Host.CreateApplicationBuilder(args);
+var checkKey = args.Contains("--check-key=true");
+if (checkKey)
+{
+    try { await AzureTest.Configure(builder.Configuration, true); }
+    catch (Exception e) { Console.Error.WriteLine(AzureTest.Explain(e)); Environment.ExitCode = 1; }
+    return;
+}
 if (args.Contains("--check-masters=true"))
 {
     builder.Configuration["Tally:Enabled"] = "true";
@@ -17,11 +30,10 @@ if (args.Contains("--check-masters=true"))
 }
 else if (args.Contains("--azure-test=true"))
 {
-    try { await AzureTest.Configure(builder.Configuration); }
+    try { await AzureTest.Configure(builder.Configuration, false); }
     catch (Exception e)
     {
-        Console.Error.WriteLine(e is InvalidOperationException ? e.Message :
-            "Could not verify the ERP connection. Check your internet connection and the key in Tally sync.");
+        Console.Error.WriteLine(AzureTest.Explain(e));
         Environment.ExitCode = 1;
         return;
     }

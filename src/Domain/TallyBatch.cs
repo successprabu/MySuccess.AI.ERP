@@ -30,7 +30,7 @@ public static partial class TallyXml
         {
             // Ask Tally for a second representation of the same current quantity.
             // A blank must remain blank. Do not convert a missing quantity to a number.
-            collection.Add(new XElement("COMPUTE", "MSERPClosing : $String:$ClosingBalance"));
+            collection.Add(new XElement("COMPUTE", "MSERPClosing : $$String:$ClosingBalance"));
         }
         return new XElement("ENVELOPE",
             new XElement("HEADER", new XElement("VERSION", 1), new XElement("TALLYREQUEST", "Export"),

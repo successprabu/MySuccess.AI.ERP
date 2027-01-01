@@ -1,30 +1,40 @@
-Version 4.3.7 - Extract all files to a fresh folder. Start with Check-Masters.cmd on port 9000. Only start Azure sync after checking both master counts against Tally.
+MySuccess Tally Connector 4.5.0 | Azure ERP test | Windows x64
+Bhrama Enterprises only, 1 April 2025 through 31 March 2026.
+The Azure kit is self contained. No local SQL installation or SQL password is needed.
 
-MySuccess ERP | Windows x64 | Azure SQL test
-Use only the fictional company Bhrama Enterprises (1 Apr 2025 to 31 Mar 2026).
-No LocalDB, SQL password, .NET installation or inbound internet port is required.
+Before installing
+1. Stop 4.3.7 with Ctrl+C. Extract the whole 4.5.0 ZIP into a new folder.
+2. Open only Bhrama Enterprises in TallyPrime. Keep local XML access on port 9000.
+3. Run Check-Masters.cmd. Compare product and customer counts with Tally.
+   The last test reported 19 products, 13 verified quantities, 6 unknown and 14 customers.
+   Verify current counts even if they have changed. Unknown does not mean zero.
+4. In the hosted ERP select Bhrama Enterprises. Open Tally sync as a primary admin.
+   Use the current connector key or create a replacement if you no longer have it.
+   Replacement immediately invalidates the previous key. Never share the key.
+5. Check-ERP.cmd optionally checks the key without uploading. It should report
+   HTTP 401 only on the anonymous probe and success on the authenticated probe.
 
-1. Extract the complete ZIP on the second computer. Do not start the old local pilot.
-2. Open ONLY Bhrama Enterprises in TallyPrime with local XML access enabled.
-3. Sign in to https://insightful-mediumaquamarine-ibis-94.hostingersite.com/ as Admin.
-4. Open Tally sync and select Create test key. Copy the key privately.
-5. Double-click Start-Azure-Test.cmd. Type TEST, enter the Tally port (default 9000),
-   paste the key into the hidden prompt and press Enter. Keep the console open.
-6. Check Tally finance and Tally sync in the hosted ERP. Refresh after the first export.
-   Compare source reports. Customer and product changes require admin review.
-7. Ctrl+C stops the connector. Revoke the key in Tally sync before switching computers.
-   Keys expire after 30 days. Generating a new key immediately invalidates the old key.
+Automatic startup
+1. Right-click Install-Service.cmd and choose Run as administrator on the Tally PC.
+   Use only the tested release. A trusted administrator must run the installer.
+2. Enter TEST, press Enter for port 9000, paste the key at the hidden prompt and press Enter.
+   The installer verifies Azure, enrolls the key and starts MySuccessTally.
+3. Run Status-Service.cmd as administrator or check MySuccessTally in services.msc.
+4. Check Tally sync and Tally finance histories in ERP. The first run is Full.
+   A later successful Delta with zero received rows is normal when nothing changed.
+5. Restart Windows once to test delayed automatic startup. Open the test company
+   in TallyPrime and wait for a successful cycle. The service cannot start or unlock Tally.
+   Do not also run Start-Azure-Test.cmd or an older worker.
 
-Stock and financial snapshots upload to Azure every five minutes. The worker never
-writes to Tally. No reminders are sent. Do not connect a client's company or erase
-data during testing. Keep the key out of screenshots, source control and chat.
-
-Price review means the suggested selling price is unavailable. An administrator must check and approve the price before accepting a product. Verify stock and customer counts before sync.
-
-Check-ERP.cmd checks public readiness and the expected HTTP 401 without a key. Choose Y to verify the active key privately. A 401 in the key check means the key was rejected. No Tally data is read or uploaded during these checks.
-
-4.3.5 retries a missing closing quantity with a read-only Tally expression. If stock still fails, verify the listed export rows in Tally. Do not assume blank means zero.
-
-4.3.6 stages individual unknown quantities after a full retry. Check the total product count and customer count. If they match Tally, run Start-Azure-Test.cmd. Tally sync lists unknown quantities first. Compare these names with Stock Summary. Never assume blank means zero. Verify corrected balances on the next sync before approving those items.
-
-4.3.7 preserves the native quantity when alternate display text cannot be parsed. Verify counts against Stock Summary before syncing. Items without a reliable quantity remain blocked for review.
+Maintenance
+- Keys expire after 30 days. Run Renew-Service.cmd as administrator with the newest key.
+- Remove-Service.cmd stops and unregisters the service and removes the stored credential.
+  Revoke its key in ERP. Files and checkpoint fingerprints are retained under Program Files.
+- If installation is blocked by local policy, contact your Windows administrator.
+  The interactive alternative is Start-Azure-Test.cmd with no installed service.
+- Sync checks every five minutes and on ERP request. Full reconciliation occurs on
+  first use and at the first cycle after 02:00 IST. Tally must be available.
+- A removed source ID blocks the affected snapshot. Verify source company, dates and
+  completeness before retrying. No automatic deletion, Tally writes or customer messages.
+- Verify prices as admin before approving a product. Items with unknown quantities
+  remain on hold. Check both datasets separately. Do not use any client books.

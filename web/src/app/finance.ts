@@ -113,7 +113,7 @@ const path = '/api/tally/pilot/finance';
          </div>
        </section>
      }
-     @if(!d.preview){<section class="panel"><h2>Finance sync history</h2>
+     @if(!d.preview){<section class="panel"><h2>Finance sync history</h2><small>Full checks reconcile the period. Delta counts show changed rows received. Missing source records require review.</small>
        @for(row of d.history;track row.id){<p>{{ist(row.stamp)}} IST · {{row.payload}}</p>}
        @empty {<p>Keep the connector running with the test company open.</p>}
      </section>}

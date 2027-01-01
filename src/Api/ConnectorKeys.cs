@@ -55,7 +55,7 @@ public static partial class TallyPilotRoutes
         app.MapGet("/api/tally/connection", async Task<IResult> (HttpRequest req, ErpDb db, AccountingProfile config) =>
         {
             if (!Cloud(config) || !await Authorized(req,config,db)) return Results.Unauthorized();
-            return Results.Ok(new { provider = config.Provider, company = config["Tally:Company"], from = config["Tally:From"], to = config["Tally:To"] });
+            return Results.Ok(new { incremental = true, provider = config.Provider, company = config["Tally:Company"], from = config["Tally:From"], to = config["Tally:To"] });
         });
     }
 }

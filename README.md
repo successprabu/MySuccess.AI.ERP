@@ -46,6 +46,10 @@ In Hostinger Git, use `successprabu/MySuccess.AI.ERP`, branch `hostinger`, sourc
 
 If the site address changes, update `Cors__Origins__0` on the API. The API address is set in `web/src/app/api.ts`.
 
+## Phase 4.4 and 4.5 · Incremental sync and automatic startup
+
+Use MySuccess-Tally-Azure-Test-4.5.0-win-x64. See [installation](azure-test/README.txt) and [sync and recovery](docs/incremental-service.md). SQL uses the existing TallyEntries table. This release is for the Azure test company.
+
 ## Phase 4.3 · Azure SQL test
 
 Use [the Azure connector checklist](azure-test/README.txt) and [tenant and adapter guide](docs/azure-test.md). The second PC runs only TallyPrime and the extracted Windows connector. No SQL installation is needed.

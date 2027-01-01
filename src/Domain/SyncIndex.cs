@@ -9,6 +9,8 @@ namespace MySuccess.Domain;
 public record SyncProof(string? Basis, string Result, bool KeepBills = false);
 public record SyncIndex(Dictionary<string,string> Rows, string Bills, string Versions)
 {
+    // Roll over at 02:00 IST (20:30 UTC).
+    public static DateTime Day(DateTimeOffset time) => time.UtcDateTime.AddMinutes(210).Date;
     public static string Hash<T>(T value) => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));
     public static string Key(string kind, string? id) => kind + Hash(kind + "/" + id);
     public string Root() => Hash(new { Items = Rows.OrderBy(x => x.Key,StringComparer.Ordinal).ToArray(), Bills });

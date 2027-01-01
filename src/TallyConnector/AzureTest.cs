@@ -4,7 +4,7 @@ using Microsoft.Extensions.Configuration;
 internal static class AzureTest
 {
     internal const string Origin = "https://mysuccesserpapi-hegbf4ckhqd0h0bq.southindia-01.azurewebsites.net";
-    sealed record Destination(string Provider, string Company, string From, string To);
+    sealed record Destination(string Provider, string Company, string From, string To, bool Incremental);
     static bool verified;
     internal static bool Allowed(IConfiguration config, Uri target) =>
         (target.IsLoopback && target.Scheme is "http" or "https") ||
@@ -93,8 +93,8 @@ internal static class AzureTest
         using var response = await client.SendAsync(request, stop);
         response.EnsureSuccessStatusCode();
         var destination = await response.Content.ReadFromJsonAsync<Destination>(stop);
-        if (destination is not { Provider: "tally", Company: "Bhrama Enterprises", From: "2025-04-01", To: "2026-03-31" })
-            throw new InvalidOperationException("Unexpected provider, company or period. No upload.");
+        if (destination is not { Incremental: true, Provider: "tally", Company: "Bhrama Enterprises", From: "2025-04-01", To: "2026-03-31" })
+            throw new InvalidOperationException("Check ERP version, provider, company and period. No upload.");
         verified = true;
     }
 

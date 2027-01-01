@@ -162,6 +162,8 @@ foreach (var invalidNative in new[] { "600 kg", "599 Nos" })
 }
 
 var baseline = new TallyBatch("Test",DateTimeOffset.UtcNow,staged,buyers);
+var cutoffUtc = new DateTimeOffset(2027,1,1,20,30,0,TimeSpan.Zero);
+Check(SyncIndex.Day(cutoffUtc.AddSeconds(-1)).AddDays(1) == SyncIndex.Day(cutoffUtc), "Daily reconciliation at 02:00 IST");
 var manifest = SyncIndex.Masters(baseline);
 var reverse = baseline with { Products = staged.Reverse().ToArray(), Captured = baseline.Captured.AddMinutes(1) };
 Check(SyncIndex.Masters(reverse).Root() == manifest.Root(), "Checkpoint stable across ordering and time");

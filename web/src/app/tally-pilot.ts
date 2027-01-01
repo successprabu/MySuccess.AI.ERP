@@ -66,7 +66,7 @@ const root = '/api/tally/pilot';
         @for(h of s.history; track h.id){
           <p><small>{{ist(h.stamp)}} IST</small>{{h.result}}</p>
         } @empty {<p>Start the connector on the Tally PC, then request a sync.</p>}
-        <small>After correcting a source error, use Sync now to retry. A failed import keeps the last complete report.</small>
+        <small>Full checks compare all records. Delta shows only records received since the last accepted sync. Zero changes is normal. A failed import keeps the previous data.</small>
       </details>
       <section class="panel">
         <div class="row">

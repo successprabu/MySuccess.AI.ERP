@@ -35,9 +35,8 @@ sealed class SyncCursor
     }
 
     // 02:00 India time. A missed night runs on the next successful export.
-    static DateTime Day(DateTimeOffset time) => time.UtcDateTime.AddMinutes(210).Date;
     public SyncIndex? Prior(DateTimeOffset now) => saved != null && saved.Full <= now &&
-        Day(saved.Full) == Day(now) ? saved.Index : null;
+        SyncIndex.Day(saved.Full) == SyncIndex.Day(now) ? saved.Index : null;
 
     public TallyAttempt Prepare(TallyAttempt input)
     {

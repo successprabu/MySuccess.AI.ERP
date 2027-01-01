@@ -8,7 +8,7 @@ interface Status {
 }
 interface Entry {
   id: number; stamp:string; targetId:number|null; review:boolean;
-  row: {name:string; key:string; group:string; unit:string; quantity:number; email:string;
+  row: {name:string; key:string; group:string; unit:string; quantity:number|null; balanceMissing?:boolean; email:string;
     phone:string; gstin:string; address:string; rate:number|null; from:string|null;
     locations:{name:string; quantity:number}[]|null};
 }
@@ -76,19 +76,19 @@ const root = '/api/tally/pilot';
           <label>Name<input #search type="search" (keyup.enter)="filter(search.value)"></label>
           <button class="secondary" (click)="filter(search.value)" [disabled]="busy()">Search</button>
         </div>
-        <p>{{total()}} records · Changes appear first</p>
+        <p>{{total()}} records · Unknown quantities appear first</p>
         @for(e of rows(); track e.id){
           <article>
             <div class="meta">
               <div><strong>{{e.row.name}}</strong> · {{e.row.group}}
                 <small>Tally ID {{e.row.key}} @if(e.targetId){ · ERP #{{e.targetId}}}</small>
               </div>
-              @if(e.review){
+              @if(e.row.balanceMissing){<strong>Quantity unknown · Approval blocked</strong>} @else if(e.review){
                 <button class="secondary" [disabled]="busy() || s.stale || s.pending" (click)="reviewing.set(reviewing() === e.id ? 0 : e.id)">{{reviewing() === e.id ? 'Cancel' : 'Review'}}</button>
               } @else {<span class="good">Mapped</span>}
             </div>
             @if(kind() === 'Product'){
-              <p>{{e.row.quantity}} {{e.row.unit}} on hand · {{e.row.rate ? money(e.row.rate) : 'Price missing'}}
+              <p>@if(e.row.balanceMissing){Verify the closing balance in Tally and sync again} @else { {{e.row.quantity}} {{e.row.unit}} on hand } · {{e.row.rate ? money(e.row.rate) : 'Price missing'}}
                 @if(e.row.from){ from {{day(e.row.from)}}}</p>
               @for(loc of e.row.locations || []; track loc.name){<small>{{loc.name}} · {{loc.quantity}} {{e.row.unit}}</small>}
               @empty {<small>Godown breakdown unavailable. No allocation confirmed.</small>}
@@ -96,7 +96,7 @@ const root = '/api/tally/pilot';
               <p>{{e.row.email || 'No email'}} · {{e.row.phone || 'No phone'}} · {{e.row.gstin || 'No GSTIN'}}</p>
               <small>{{e.row.address}}</small>
             }
-            @if(reviewing() === e.id){
+            @if(reviewing() === e.id && !e.row.balanceMissing){
               <form class="review" #form (submit)="$event.preventDefault(); accept(e,form)">
                 <label>ERP record<select name="target" #target (change)="chosen.set(+target.value)" [disabled]="!!e.targetId" required>
                   @if(!e.targetId){<option value="">Choose a match</option><option value="0">Create a new record</option>}

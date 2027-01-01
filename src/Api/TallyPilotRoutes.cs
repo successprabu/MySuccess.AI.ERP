@@ -65,7 +65,7 @@ public static partial class TallyPilotRoutes
             var matching = entries.Select(e => new { e.Id, e.TargetId, e.Stamp, row = Read(e), e.Accepted })
                 .Where(x => string.IsNullOrWhiteSpace(q) || x.row.Name.Contains(q, StringComparison.OrdinalIgnoreCase))
                 .Select(x => new { x.Id, x.TargetId, x.Stamp, x.row, review = Master(x.row) != x.Accepted }).ToList();
-            return Results.Ok(new { total = matching.Count, rows = matching.OrderByDescending(x => x.review).Skip(page * 25).Take(25) });
+            return Results.Ok(new { total = matching.Count, rows = matching.OrderByDescending(x => x.row.BalanceMissing).ThenByDescending(x => x.review).Skip(page * 25).Take(25) });
         });
         admin.MapPost("/request", (ClaimsPrincipal user, ErpDb db, AccountingProfile config) => Atomic(db, async () =>
         {
@@ -104,6 +104,7 @@ public static partial class TallyPilotRoutes
                 if (e.TargetId != null && input.TargetId != e.TargetId)
                     return Results.Conflict(new { error = "This source already has a mapping." });
                 var r = Read(e);
+                if (r.BalanceMissing) return Results.Conflict(new { error = "Verify the closing quantity in Tally and sync again." });
                 if (e.Accepted == Master(r)) return Results.NoContent();
                 CompanyRecord target;
                 if (e.Kind == "Customer")
@@ -172,6 +173,8 @@ public static partial class TallyPilotRoutes
         if (batch.Company != input.Company || captured < now.AddMinutes(-5) || captured > now.AddMinutes(1) ||
             !TallyXml.ValidRows(batch.Products, false, today) || !TallyXml.ValidRows(batch.Customers, true, today))
             return Finish("Invalid company, timestamp, duplicate or incomplete records");
+        var unknown = batch.Products.Count(r => r.BalanceMissing);
+        if (unknown == batch.Products.Length) return Finish("All stock quantities unknown");
         var existing = await entries.Where(x => x.Kind == "Customer" || x.Kind == "Product").ToListAsync();
         if (existing.Any(x => x.Stamp >= captured)) return Finish("Older snapshot blocked");
         var incoming = batch.Products.Select(r => (Kind: "Product", Row: r))
@@ -184,6 +187,9 @@ public static partial class TallyPilotRoutes
         foreach (var e in existing)
         {
             var item = incoming[(e.Kind, e.SourceKey)];
+            if (item.Row.BalanceMissing && !Read(e).BalanceMissing)
+                db.Add(new TallyEntry { CompanyId = company, Kind = "PriorStock", SourceKey = Guid.NewGuid().ToString("N"),
+                    Stamp = e.Stamp, Payload = e.Payload });
             e.Payload = JsonSerializer.Serialize(item.Row);
             e.Stamp = captured;
             incoming.Remove((e.Kind, e.SourceKey));
@@ -191,9 +197,9 @@ public static partial class TallyPilotRoutes
         foreach (var item in incoming.Values) db.Add(new TallyEntry { CompanyId = company, Kind = item.Kind,
             SourceKey = item.Row.Key, Payload = JsonSerializer.Serialize(item.Row), Stamp = captured });
         db.RemoveRange(stock);
-        db.AddRange(batch.Products.Select(r => new TallyStock { CompanyId = company, Name = r.Name,
+        db.AddRange(batch.Products.Where(r => !r.BalanceMissing).Select(r => new TallyStock { CompanyId = company, Name = r.Name,
             Unit = r.Unit!, Quantity = r.Quantity!.Value, SyncedAtUtc = captured }));
         state.Accepted = input.Company;
-        return Finish($"OK · {batch.Products.Length} products · {batch.Customers.Length} customers", true);
+        return Finish($"OK · {batch.Products.Length} products · {unknown} unknown quantities · {batch.Customers.Length} customers", true);
     }
 }

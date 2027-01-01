@@ -19,6 +19,7 @@ class Handler(BaseHTTPRequestHandler):
             alternate = root.findtext('.//COLLECTION/COMPUTE') or ''
             row = first + row.replace('<CLOSINGBALANCE>600 Nos</CLOSINGBALANCE>',
                               '<MSERPCLOSING>600 Nos</MSERPCLOSING>' if '$$String:$ClosingBalance' in alternate else '')
+            row += '<STOCKITEM NAME="Unknown"><GUID>P4</GUID><BASEUNITS>Nos</BASEUNITS></STOCKITEM>'
         if kind == 'Ledger' and root.findtext('HEADER/ID') == 'MySuccessLedgerExport':
             row = ''.join(f'<LEDGER NAME="{name}"><GUID>{key}</GUID><ALTERID>2</ALTERID><PARENT>{group}</PARENT><OPENINGBALANCE>0</OPENINGBALANCE><CLOSINGBALANCE>{amount}</CLOSINGBALANCE></LEDGER>'
                           for name,key,group,amount in [('Buyer','C1','Sundry Debtors',-50),('Sales','S1','Sales Accounts',50),('Vendor','V1','Sundry Creditors','')])

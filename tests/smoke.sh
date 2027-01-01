@@ -184,6 +184,20 @@ if [[ "${Tally__CloudTest:-}" == true ]]; then
   CONNECTOR_KEY="$other_key" sync_batch 204 "$(jq -c '.company="Second"|.batch.company="Second"|.batch.products[0].quantity=777|.companyId="00000000-0000-0000-0000-000000000001"' <<<"$batch")"
   expect 200 GET /api/tally/stock "" "$OTHER"
   jq -e '.[0].quantity==777' /tmp/body
+  second='.company="Second"|.batch.company="Second"'
+  CONNECTOR_KEY="$other_key" sync_batch 409 "$(resync "$second"'|.batch.products[0].quantity=null|.batch.products[0].balanceMissing=true')"
+  mixed="$second"'|.batch.products[0].quantity=null|.batch.products[0].balanceMissing=true|.batch.products+=[{key:"b2",name:"Other product",group:"Parts",unit:"Nos",quantity:0}]'
+  CONNECTOR_KEY="$other_key" sync_batch 204 "$(resync "$mixed")"
+  expect 200 GET /api/tally/stock "" "$OTHER"
+  jq -e 'length==2 and .[0].balanceMissing and .[0].quantity==null and .[1].quantity==0' /tmp/body
+  expect 200 GET "/api/tally/pilot/masters?kind=Product&page=0" "" "$OTHER"
+  held=$(jq -r '.rows[0].id' /tmp/body)
+  payload=$(jq -c '.rows[0] | {stamp,sku:"HOLD",price:12}' /tmp/body)
+  expect 409 POST "/api/tally/pilot/$held/accept" "$payload" "$OTHER"
+  CONNECTOR_KEY="$other_key" sync_batch 204 "$(resync "$mixed"'|.batch.products[0].quantity=43|.batch.products[0].balanceMissing=false')"
+  expect 200 GET /api/tally/stock "" "$OTHER"
+  jq -e 'length==2 and any(.[]; .quantity==43) and all(.[]; .quantity!=null)' /tmp/body
+  echo 'PASS stock hold, zero, blocked approval and recovery'
   expect 200 GET /api/tally/stock "" "$ADMIN"
   jq -e '.[0].quantity==590' /tmp/body
   expect 200 POST '/api/tally/pilot/key?revoke=true' "" "$ADMIN"

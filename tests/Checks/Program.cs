@@ -128,3 +128,13 @@ foreach (var invalid in new[] {retryStock.Replace("600 Nos</MSERPCLOSING>", "</M
     try { TallyXml.ReadMasters(invalid,false,asOf,true); throw new Exception("Invalid retry accepted"); }
     catch (InvalidDataException) { Check(true, "Ambiguous stock retry blocked"); }
 }
+
+var mixed = "<ENVELOPE><COLLECTION>" + string.Concat(Enumerable.Range(1,18).Select(n =>
+    $"<STOCKITEM NAME='Part{n}'><GUID>ID{n}</GUID><BASEUNITS>Nos</BASEUNITS>" +
+    (n is 3 or 4 or 5 or 15 or 17 or 18 ? "" : $"<CLOSINGBALANCE>{n-1} Nos</CLOSINGBALANCE>") +
+    "</STOCKITEM>")) + "</COLLECTION></ENVELOPE>";
+var staged = TallyXml.ReadMasters(mixed, false, asOf, true, true);
+Check(staged.Length == 18 && staged.Count(x => x.BalanceMissing && x.Quantity == null) == 6 &&
+    staged[0].Quantity == 0 && !staged[0].BalanceMissing, "Six unknown quantities distinct from explicit zero");
+Check(!TallyXml.ValidRows([staged[2] with { Quantity = 5 }],false,asOf), "Unknown cannot carry a quantity");
+Check(!TallyXml.ValidRows([staged[2] with { BalanceMissing = false }],false,asOf), "Accidental null rejected");

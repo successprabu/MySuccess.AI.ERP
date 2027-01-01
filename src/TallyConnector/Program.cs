@@ -6,7 +6,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using MySuccess.Domain;
 
-Console.WriteLine("MySuccess Tally Connector | 4.3.5 | Stock balance check");
+Console.WriteLine("MySuccess Tally Connector | 4.3.6 | Stock review");
 if (args.Contains("--check-erp=true"))
 {
     try { await AzureTest.Probe(); }
@@ -80,7 +80,7 @@ sealed class MasterSync(IConfiguration config, ILogger<MasterSync> log, IHostApp
                 new StringContent(TallyXml.MasterRequest(company, customers, retryBalance), Encoding.UTF8, "text/xml"), stop);
             reply.EnsureSuccessStatusCode();
             return TallyXml.ReadMasters(await reply.Content.ReadAsStringAsync(stop), customers,
-                DateOnly.FromDateTime(DateTime.UtcNow.AddMinutes(330)), retryBalance);
+                DateOnly.FromDateTime(DateTime.UtcNow.AddMinutes(330)), retryBalance, stageUnknown: !customers);
         }
 
         async Task<TallyRow[]?> CheckExport(bool customers)
@@ -88,14 +88,25 @@ sealed class MasterSync(IConfiguration config, ILogger<MasterSync> log, IHostApp
             var label = customers ? "Customers" : "Stock";
             try
             {
-                TallyRow[] rows;
-                try { rows = await Export(customers); }
-                catch (InvalidDataException error) when (!customers && error.Data["RetryBalance"] is true)
+                var rows = await Export(customers);
+                if (!customers && rows.Any(r => r.BalanceMissing))
                 {
-                    log.LogInformation("Stock: {Reason}. Rechecking the full collection with Tally.", error.Data["MasterCheck"]);
-                    rows = await Export(false, true);
+                    log.LogInformation("Stock balances missing. Rechecking the full collection.");
+                    var retry = await Export(false, true);
+                    if (!rows.Select(r => (r.Key, r.Name, r.Unit)).ToHashSet()
+                        .SetEquals(retry.Select(r => (r.Key, r.Name, r.Unit))))
+                        throw new InvalidDataException("Stock identities changed during retry.");
+                    rows = retry;
                 }
-                log.LogInformation("Master check {Label}: {Count} rows OK", label, rows.Length);
+                var held = rows.Count(r => r.BalanceMissing);
+                if (held == rows.Length && held > 0)
+                {
+                    log.LogWarning("All stock quantities unknown. Snapshot blocked.");
+                    throw new InvalidDataException("No verified stock balances.");
+                }
+                if (held > 0)
+                    log.LogWarning("Master check Stock: {Total} items, {Known} verified quantities, {Unknown} unknown. Review in Tally sync.", rows.Length, rows.Length - held, held);
+                else log.LogInformation("Master check {Label}: {Count} rows OK", label, rows.Length);
                 if (!customers)
                 {
                     var missing = rows.Count(r => r.Rate == null);

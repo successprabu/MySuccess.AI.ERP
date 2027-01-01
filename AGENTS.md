@@ -121,3 +121,5 @@ Use Check-Masters.cmd for the Bhrama test on port 9000. It checks both collectio
 Check-ERP.cmd runs the unauthenticated readiness and route checks, followed by optional key-only verification. Neither check starts workers. Never log keys, headers or response bodies. Distinguish an expected anonymous HTTP 401 from a rejected submitted key.
 
 4.3.5 retries the complete stock collection once on absent closing quantities. No partial merge. Reject empty, conflicting, wrong-unit and alternate-only zero results. Verify the test company's counts and quantities before starting Azure sync.
+
+4.3.6 supports explicit BalanceMissing on individual stock rows only after retrying the full set. Preserve every source key. Block approval and allocation for unknown balances. Do not interpret them as zero. Keep previous verified quantities in PriorStock on transition and omit unknowns from the current numeric projection. Reject unmarked nulls, all-unknown snapshots, conflicts and missing IDs. Test recovery and tenant isolation.

@@ -8,7 +8,9 @@ namespace MySuccess.Domain;
 public record LocationStock(string Name, decimal Quantity);
 public record TallyRow(string Key, string Name, string Group, string? Unit = null, decimal? Quantity = null,
     string? Email = null, string? Phone = null, string? Gstin = null, string? Address = null,
-    decimal? Rate = null, DateOnly? From = null, LocationStock[]? Locations = null);
+    decimal? Rate = null, DateOnly? From = null, LocationStock[]? Locations = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool BalanceMissing = false);
 public record TallyBatch(string Company, DateTimeOffset Captured, TallyRow[] Products, TallyRow[] Customers);
 public record TallyAttempt(string Company, Guid Run, TallyBatch? Batch, string? Failure);
 
@@ -89,7 +91,7 @@ public static partial class TallyXml
         return (candidate, candidate.HasValue ? latest : null);
     }
 
-    public static TallyRow[] ReadMasters(string xml, bool customers, DateOnly today, bool retryBalance = false)
+    public static TallyRow[] ReadMasters(string xml, bool customers, DateOnly today, bool retryBalance = false, bool stageUnknown = false)
     {
         var names = new NameTable();
         var manager = new XmlNamespaceManager(names);
@@ -108,7 +110,7 @@ public static partial class TallyXml
         var tag = customers ? "LEDGER" : "STOCKITEM";
         if (!collection.Elements(tag).Any() && collection.HasElements)
             throw Problem(0, "Unexpected master collection format");
-        if (!customers)
+        if (!customers && !stageUnknown)
         {
             var missing = collection.Elements(tag).Select((e, i) => (e, row: i + 1))
                 .Where(x => string.IsNullOrWhiteSpace(x.e.Element("CLOSINGBALANCE")?.Value) &&
@@ -147,17 +149,22 @@ public static partial class TallyXml
             if (node.Elements("CLOSINGBALANCE").Skip(1).Any() || (retryBalance && node.Elements("MSERPCLOSING").Skip(1).Any()))
                 throw Problem(row, "Duplicate closing quantity");
             var alternate = retryBalance ? Get("MSERPCLOSING") : null;
-            var qty = Balance(string.IsNullOrWhiteSpace(raw) ? alternate : raw, unit, row, "CLOSINGBALANCE");
+            var value = string.IsNullOrWhiteSpace(raw) ? alternate : raw;
+            decimal? qty = stageUnknown && string.IsNullOrWhiteSpace(value)
+                ? null : Balance(value, unit, row, "CLOSINGBALANCE");
             if (!string.IsNullOrWhiteSpace(alternate) && !string.IsNullOrWhiteSpace(raw) &&
                 Balance(alternate, unit, row, "Alternate quantity") != qty)
                 throw Problem(row, "Closing quantities disagree");
             if (string.IsNullOrWhiteSpace(raw) && qty == 0)
-                throw Problem(row, "Only alternate zero returned. Verify the balance in Tally.");
+            {
+                if (!stageUnknown) throw Problem(row, "Only alternate zero returned. Verify the balance in Tally.");
+                qty = null;
+            }
             var price = StandardPrice(node, unit, today);
-            var locations = node.Elements("GODOWNDETAILS.LIST").Where(x => x.HasElements || !string.IsNullOrWhiteSpace(x.Value)).Select(x => new LocationStock(
+            var locations = qty == null ? null : node.Elements("GODOWNDETAILS.LIST").Where(x => x.HasElements || !string.IsNullOrWhiteSpace(x.Value)).Select(x => new LocationStock(
                 x.Element("GODOWNNAME")?.Value.Trim() ?? "", Balance(x.Element("CLOSINGBALANCE")?.Value, unit, row, "Godown CLOSINGBALANCE"))).ToArray();
             rows.Add(new(key, name, group, unit, qty, Rate: price.Rate,
-                From: price.From, Locations: locations));
+                From: price.From, Locations: locations, BalanceMissing: qty == null));
         }
         if (Validate(rows.ToArray(), customers, today) is { } issue) throw issue;
         return rows.ToArray();
@@ -189,11 +196,15 @@ public static partial class TallyXml
             if (r.Email?.Length > 200) return Problem(row, "Email too long");
             if (customers)
             {
-                if (r.Unit != null || r.Quantity != null || r.Rate != null || r.From != null || r.Locations != null) return Problem(row, "Unexpected customer fields");
+                if (r.BalanceMissing || r.Unit != null || r.Quantity != null || r.Rate != null || r.From != null || r.Locations != null) return Problem(row, "Unexpected customer fields");
                 continue;
             }
             if (!Text(r.Unit, 20)) return Problem(row, "Invalid base unit");
-            if (!Qty(r.Quantity)) return Problem(row, "Quantity precision or range");
+            if (r.BalanceMissing)
+            {
+                if (r.Quantity != null || r.Locations is { Length: > 0 }) return Problem(row, "Conflicting unknown quantity");
+            }
+            else if (!Qty(r.Quantity)) return Problem(row, "Quantity precision or range");
             if ((r.Rate == null) != (r.From == null) || r.From > today ||
                 r.Rate is decimal rate && (rate <= 0 || rate > 1000000000 || decimal.Round(rate, 2) != rate)) return Problem(row, "Invalid selling rate or date");
             if (r.Locations is { Length: > 0 } loc &&

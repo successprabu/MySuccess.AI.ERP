@@ -129,10 +129,19 @@ public static class Endpoints
             };
         });
 
-        api.MapGet("/tally/stock", (ClaimsPrincipal user, ErpDb db) =>
+        api.MapGet("/tally/stock", async Task<IResult> (ClaimsPrincipal user, ErpDb db) =>
         {
             var company = user.CompanyId();
-            return db.TallyStock.Where(x => x.CompanyId == company).OrderBy(x => x.Name).Take(500).ToListAsync();
+            // Read one company snapshot, projecting only stock fields to non-admin users.
+            var products = await db.TallyEntries.AsNoTracking().Where(x => x.CompanyId == company && x.Kind == "Product")
+                .Select(x => new { x.Id, x.Stamp, x.Payload }).ToListAsync();
+            if (products.Count == 0)
+                return Results.Ok(await db.TallyStock.Where(x => x.CompanyId == company).OrderBy(x => x.Name).Take(500).ToListAsync());
+            return Results.Ok(products.Select(x =>
+            {
+                var r = System.Text.Json.JsonSerializer.Deserialize<TallyRow>(x.Payload)!;
+                return new { x.Id, companyId = company, r.Name, r.Unit, r.Quantity, r.BalanceMissing, syncedAtUtc = x.Stamp };
+            }).OrderByDescending(r => r.BalanceMissing).ThenBy(r => r.Name).Take(500).ToArray());
         });
 
         // The local connector authenticates with its own key. The company comes from server configuration.

@@ -76,6 +76,7 @@ export class Records implements OnInit {
   value = (f: Field) => this.editing()?.[f.key] as string | undefined;
   show(row: Row, f: Field) {
     const v = row[f.key];
+    if (f.key === 'quantity' && v == null) return 'Unknown · Check Tally';
     if (f.type === 'checkbox') return v ? 'Yes' : 'No';
     if (f.money) return inr.format(v as number);
     if (f.key === 'syncedAtUtc') return ist(v as string);

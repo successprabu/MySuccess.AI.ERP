@@ -1,13 +1,13 @@
-# MySuccess Tally Connector — local pilot v0.1
+# MySuccess Tally Connector — local pilot v0.2
 
-A standalone .NET 8 console proof of concept. It sends only Export collection requests
+A standalone .NET 10 console proof of concept. It sends only Export collection requests
 to TallyPrime at http://127.0.0.1:9000. No cloud upload, data writes, or firewall changes.
 No third-party NuGet packages. Tally must be open on this same Windows computer.
 
 ## Quick start
 1. Extract this ZIP into a new folder.
 2. Open TallyPrime and select Bhrama Enterprises. Ensure the HTTP server is running.
-3. Install the .NET 8 **SDK** if needed (not only the runtime). Run `dotnet --list-sdks`.
+3. Install the .NET 10 **SDK** if needed (not only the runtime). Run `dotnet --list-sdks`.
 4. Double-click Run-Connector.bat, or open PowerShell in this folder and run:
    `dotnet run -- "Bhrama Enterprises" 2025-04-01 2026-03-31`
 5. Inspect the new exports/<timestamp>-<random> directory. Share summary.json to verify counts.
@@ -31,8 +31,7 @@ including 12 blank closing balance fields and one unsupported control reference.
 ## Scope & limitations
 - The ledger export pattern was confirmed through your Postman response.
 - Voucher extraction and the new ID fields still require live validation.
-- The SDK is not installed in the preparation environment, so the C# build/self-tests
-  have not yet been executed. Run them on your Windows test PC first.
+- Run the offline self-test before connecting to the sample company.
 - The request dates scope the export; out-of-range voucher dates are rejected.
 - Voucher entries with missing GUIDs or absent accounting detail are reported in the summary.
 - No inventory, company discovery, persistence, automatic sync, Windows Service, or remote ERP

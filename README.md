@@ -52,7 +52,7 @@ Off by default. On the computer that can reach Tally, set `Tally__Enabled=true`,
 
 ## Local Tally ledger and voucher pilot
 
-The standalone read-only prototype lives in [tools/TallyPilot](tools/TallyPilot/README.md). It uses .NET 8, exports XML and JSON to local files, and is independent of the existing stock-sync worker. On the Windows Tally test PC, open the official sample company and run the batch file or the commands in the pilot README. Validate the counts against Tally before integrating it with the ERP; voucher extraction and compilation have not yet been verified. Never commit raw responses or exports and do not expose port 9000 publicly.
+The standalone read-only prototype lives in [tools/TallyPilot](tools/TallyPilot/README.md). It uses .NET 10, exports XML and JSON to local files, and is independent of the existing stock-sync worker. On the Windows Tally test PC, open the official sample company and run the batch file or the commands in the pilot README. Validate the counts against Tally before integrating it with the ERP; live voucher extraction still needs verification. Never commit raw responses or exports and do not expose port 9000 publicly.
 
 ## Checks
 

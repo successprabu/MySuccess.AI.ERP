@@ -6,6 +6,17 @@ on:
 permissions:
   contents: read
 jobs:
+  tally-pilot:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet build -c Release
+        working-directory: tools/TallyPilot
+      - run: dotnet run -c Release --no-build -- --self-test
+        working-directory: tools/TallyPilot
   test:
     runs-on: ubuntu-latest
     services:

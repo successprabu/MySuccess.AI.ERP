@@ -29,11 +29,11 @@ jobs:
           Database__MigrateOnStartup: 'true'
           ERP_BOOTSTRAP_KEY: ci-only-initial-setup-key-0123456789abcdef
           Tally__CloudTest: 'true'
-          Accounting__Sources__22222222-2222-2222-2222-222222222222__Provider: sample
-          Accounting__Sources__22222222-2222-2222-2222-222222222222__Company: Second
-          Accounting__Sources__22222222-2222-2222-2222-222222222222__From: '2025-04-01'
-          Accounting__Sources__22222222-2222-2222-2222-222222222222__To: '2026-03-31'
-          Accounting__Sources__22222222-2222-2222-2222-222222222222__Finance: 'true'
+          Accounting__Sources__22222222222222222222222222222222__Provider: sample
+          Accounting__Sources__22222222222222222222222222222222__Company: Second
+          Accounting__Sources__22222222222222222222222222222222__From: '2025-04-01'
+          Accounting__Sources__22222222222222222222222222222222__To: '2026-03-31'
+          Accounting__Sources__22222222222222222222222222222222__Finance: 'true'
           SQL_CONTAINER: ${{ job.services.sql.id }}
           Tally__Finance: 'true'
           Tally__From: '2025-04-01'

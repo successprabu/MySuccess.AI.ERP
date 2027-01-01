@@ -150,9 +150,11 @@ jq -e '.stale and .totals[0].value==100 and (.history|length)==6' /tmp/body
 if [[ "${Tally__CloudTest:-}" == true ]]; then
   expect 204 POST /api/users '{"email":"second@example.com","password":"Other-Test-123!","role":"Admin"}' "$ADMIN"
   # Only the ephemeral CI SQL container can seed a second tenant.
-  docker exec "$SQL_CONTAINER" /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Ci-Only-Password-123!' -b -d erp -Q "UPDATE AspNetUsers SET CompanyId='22222222-2222-2222-2222-222222222222' WHERE Email='second@example.com'"
+  docker exec "$SQL_CONTAINER" /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Ci-Only-Password-123!' -b -d erp -Q "SET QUOTED_IDENTIFIER ON; UPDATE AspNetUsers SET CompanyId='22222222-2222-2222-2222-222222222222' WHERE Email='second@example.com'"
   OTHER=$(login second@example.com 'Other-Test-123!')
-  for resource in customers products enquiries tally/stock; do
+  expect 404 GET "/api/quotations/$Q/pdf" "" "$OTHER"
+  expect 404 POST "/api/tally/pilot/$row/accept" "$data" "$OTHER"
+  for resource in customers products enquiries tally/stock quotations; do
     expect 200 GET "/api/$resource" "" "$OTHER"
     jq -e 'length==0' /tmp/body >/dev/null
   done
@@ -162,6 +164,12 @@ if [[ "${Tally__CloudTest:-}" == true ]]; then
   other_key=$(jq -er .key /tmp/body)
   check_key "$other_key" 200
   jq -e '.provider=="sample" and .company=="Second"' /tmp/connection
+  CONNECTOR_KEY="$other_key" sync_batch 400 "$batch"
+  CONNECTOR_KEY="$other_key" sync_batch 204 "$(jq -c '.company="Second"|.batch.company="Second"|.batch.products[0].quantity=777|.companyId="00000000-0000-0000-0000-000000000001"' <<<"$batch")"
+  expect 200 GET /api/tally/stock "" "$OTHER"
+  jq -e '.[0].quantity==777' /tmp/body
+  expect 200 GET /api/tally/stock "" "$ADMIN"
+  jq -e '.[0].quantity==590' /tmp/body
   expect 200 POST '/api/tally/pilot/key?revoke=true' "" "$ADMIN"
   check_key "$CONNECTOR_KEY" 401
   check_key "$other_key" 200

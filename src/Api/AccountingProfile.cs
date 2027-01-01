@@ -5,9 +5,10 @@ using Microsoft.EntityFrameworkCore;
 namespace MySuccess.Api;
 
 // Request-scoped. Exactly one active accounting source per ERP company.
-public sealed class AccountingProfile(IConfiguration root)
+public sealed class AccountingProfile(IConfiguration configuration)
 {
-    private IConfiguration settings = root;
+    private readonly IConfiguration root = configuration;
+    private IConfiguration settings = configuration;
     public string? this[string name] => settings[name];
     public T GetValue<T>(string name) => settings.GetValue<T>(name)!;
     public int GetValue(string name, int fallback) => settings.GetValue(name, fallback);
@@ -30,7 +31,7 @@ public sealed class AccountingProfile(IConfiguration root)
         }
         if (company != Guid.Empty && company == root.GetValue<Guid>("CompanyId")) return;
 
-        var source = root.GetSection($"Accounting:Sources:{company:D}");
+        var source = root.GetSection($"Accounting:Sources:{company:N}");
         Provider = source["Provider"] ?? "";
         var enabled = company != Guid.Empty && Provider.Length is > 0 and <= 32 &&
             Provider.All(c => char.IsAsciiLetterOrDigit(c) || c == '-') &&

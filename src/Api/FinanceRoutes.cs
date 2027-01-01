@@ -1,0 +1,110 @@
+using System.Security.Claims;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using MySuccess.Domain.Finance;
+
+namespace MySuccess.Api;
+
+public static partial class TallyPilotRoutes
+{
+    private static void MapFinance(IEndpointRouteBuilder app, RouteGroupBuilder admin)
+    {
+        static bool Enabled(IConfiguration settings, Guid company) =>
+            company != Guid.Empty && company == settings.GetValue<Guid>("CompanyId")
+            && settings.GetValue<bool>("Tally:Finance") && !string.IsNullOrWhiteSpace(settings["Tally:Company"]);
+        static IQueryable<TallyEntry> Scope(ErpDb db, Guid company) =>
+            db.TallyEntries.Where(x => x.CompanyId == company);
+        static string Period(IConfiguration settings) =>
+            settings["Tally:From"] + "_" + settings["Tally:To"];
+
+        app.MapGet("/api/tally/finance/poll", async Task<IResult> (HttpRequest request, IConfiguration config, ErpDb db) =>
+        {
+            var company = config.GetValue<Guid>("CompanyId");
+            if (!Enabled(config, company) || !Authorized(request,config)) return Results.Unauthorized();
+            var period = Period(config);
+            return Results.Ok(new { requested = await Scope(db,company).AnyAsync(x =>
+                x.Kind == "FinanceRequest" && x.SourceKey == period && x.Payload == "Pending") });
+        });
+
+        admin.MapPost("/finance/request", (ClaimsPrincipal user, IConfiguration config, ErpDb db) => Atomic(db, async () =>
+        {
+            var company = user.CompanyId();
+            if (!Enabled(config, company)) return Results.Forbid();
+            var period = Period(config);
+            var item = await Scope(db,company).SingleOrDefaultAsync(x => x.Kind == "FinanceRequest" && x.SourceKey == period);
+            if (item == null) db.Add(item = new TallyEntry { CompanyId = company, Kind = "FinanceRequest", SourceKey = period, Payload = "" });
+            item.Payload = "Pending";
+            item.Stamp = DateTime.UtcNow;
+            return Results.NoContent();
+        }));
+
+        app.MapPost("/api/tally/finance", (HttpRequest request, IConfiguration config, ErpDb db, FinancePush input) =>
+        {
+            var company = config.GetValue<Guid>("CompanyId");
+            if (!Enabled(config,company) || !Authorized(request,config)) return Task.FromResult<IResult>(Results.Unauthorized());
+            if (input.Company != config["Tally:Company"] || input.Run == Guid.Empty)
+                return Task.FromResult<IResult>(Results.BadRequest());
+            return Atomic(db, async () =>
+            {
+                var now = DateTime.UtcNow;
+                var stamp = input.Captured.UtcDateTime;
+                var period = Period(config);
+                var rows = Scope(db,company);
+                var key = input.Run.ToString("N");
+                var prior = await rows.SingleOrDefaultAsync(x => x.Kind == "FinanceRun" && x.SourceKey == key);
+                if (prior != null) return prior.Payload.StartsWith("OK ") ? Results.NoContent() : Results.Conflict();
+                var pending = await rows.SingleOrDefaultAsync(x => x.Kind == "FinanceRequest" && x.SourceKey == period);
+                if (pending != null && pending.Stamp <= stamp) pending.Payload = "Done";
+                IResult Log(string message, bool ok = false)
+                {
+                    db.Add(new TallyEntry { CompanyId = company, Kind = "FinanceRun", SourceKey = key, Payload = message,
+                        Stamp = now, Accepted = period });
+                    return ok || input.Book == null ? Results.NoContent() : Results.Conflict(new { error = message });
+                }
+                if (stamp < now.AddMinutes(-10) || stamp > now.AddMinutes(1)) return Log("Check connector clock or export duration");
+                if (input.Book is not {} book) return Log(input.Failure switch
+                {
+                    "Offline" => "Tally unavailable",
+                    "Ledger" => "Check ledger collection and XML",
+                    "Voucher" => "Check voucher collection, dates and amounts",
+                    _ => "Invalid finance export"
+                });
+                if (book.Company != input.Company || $"{book.From:yyyy-MM-dd}_{book.To:yyyy-MM-dd}" != period)
+                    return Log("Company or period mismatch");
+                var saved = await rows.SingleOrDefaultAsync(x => x.Kind == "FinanceBook" && x.SourceKey == period);
+                if (saved != null && (saved.Stamp >= stamp || saved.Accepted != input.Company))
+                    return Log("Stale snapshot or company changed");
+                Reconciliation report;
+                try { report = Reconcile.Check(book, saved == null ? null : JsonSerializer.Deserialize<FinanceBook>(saved.Payload)); }
+                catch (InvalidDataException e) { return Log(e.Message); }
+                if (saved == null) db.Add(saved = new TallyEntry { CompanyId = company, Kind = "FinanceBook",
+                    SourceKey = period, Payload = "" });
+                saved.Stamp = stamp;
+                saved.Accepted = input.Company;
+                saved.Payload = JsonSerializer.Serialize(book);
+                return Log($"OK · {book.Ledgers.Length} ledgers · {book.Vouchers.Length} vouchers · Bills {report.BillStatus}", true);
+            });
+        });
+
+        admin.MapGet("/finance", async Task<IResult> (ClaimsPrincipal user, IConfiguration config, ErpDb db, HttpResponse response) =>
+        {
+            response.Headers.CacheControl = "private, no-store";
+            var company = user.CompanyId();
+            if (!Enabled(config,company)) return Results.Forbid();
+            var rows = Scope(db,company).AsNoTracking();
+            var period = Period(config);
+            var saved = await rows.SingleOrDefaultAsync(x => x.Kind == "FinanceBook" && x.SourceKey == period &&
+                x.Accepted == config["Tally:Company"]);
+            var pending = await rows.AnyAsync(x => x.Kind == "FinanceRequest" && x.SourceKey == period && x.Payload == "Pending");
+            var history = await rows.Where(x => x.Kind == "FinanceRun" && x.Accepted == period)
+                .OrderByDescending(x => x.Id).Take(10).Select(x => new { x.Id,x.Stamp,x.Payload }).ToListAsync();
+            var book = saved == null ? null : JsonSerializer.Deserialize<FinanceBook>(saved.Payload);
+            var report = book == null ? null : Reconcile.Check(book);
+            var totals = report?.Transactions.Where(x => x.Status == "Balanced").GroupBy(x => x.Voucher.VoucherType)
+                .Select(g => new { type = g.Key, count = g.Count(), value = g.Sum(x => x.Value) });
+            return Results.Ok(new { company = config["Tally:Company"], from = config["Tally:From"], to = config["Tally:To"],
+                history, pending, last = saved?.Stamp, stale = saved == null || saved.Stamp < DateTime.UtcNow.AddMinutes(-Age(config))
+                    || history.FirstOrDefault()?.Payload.StartsWith("OK ") != true, report, totals });
+        });
+    }
+}

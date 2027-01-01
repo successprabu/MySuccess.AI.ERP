@@ -8,6 +8,7 @@ using MySuccess.Domain;
 
 var builder = Host.CreateApplicationBuilder(args);
 builder.Services.AddHostedService<MasterSync>();
+builder.Services.AddHostedService<FinanceSync>();
 await builder.Build().RunAsync();
 
 sealed class MasterSync(IConfiguration config, ILogger<MasterSync> log, IHostApplicationLifetime lifetime) : BackgroundService

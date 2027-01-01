@@ -10,7 +10,7 @@ using MySuccess.Domain;
 namespace MySuccess.Api;
 
 public record AcceptMaster(DateTime Stamp, int? TargetId, string? Sku, decimal? Price);
-public static class TallyPilotRoutes
+public static partial class TallyPilotRoutes
 {
     static bool Authorized(HttpRequest request, IConfiguration config)
     {
@@ -48,6 +48,7 @@ public static class TallyPilotRoutes
     public static void MapTallyPilot(this IEndpointRouteBuilder app)
     {
         var admin = app.MapGroup("/api/tally/pilot").RequireAuthorization(p => p.RequireRole(Roles.Admin));
+        MapFinance(app, admin);
         admin.MapGet("/status", async (ClaimsPrincipal user, ErpDb db, IConfiguration config) =>
         {
             var company = user.CompanyId();

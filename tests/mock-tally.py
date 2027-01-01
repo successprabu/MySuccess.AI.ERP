@@ -7,10 +7,19 @@ class Handler(BaseHTTPRequestHandler):
         assert root.findtext('HEADER/TALLYREQUEST') == 'Export'
         assert root.findtext('.//SVCURRENTCOMPANY') == 'Fictional Pilot'
         kind = root.findtext('.//COLLECTION/TYPE')
-        assert kind in ('StockItem', 'Ledger')
+        assert kind in ('StockItem', 'Ledger', 'Voucher', 'Bill')
         row = ('<STOCKITEM NAME="Bolt"><GUID>P1</GUID><BASEUNITS>Nos</BASEUNITS>'
                '<CLOSINGBALANCE>600 Nos</CLOSINGBALANCE></STOCKITEM>' if kind == 'StockItem'
                else '<LEDGER NAME="Buyer"><GUID>C1</GUID><PARENT>Sundry Debtors</PARENT></LEDGER>')
+        if kind == 'Ledger' and root.findtext('HEADER/ID') == 'MySuccessLedgerExport':
+            row = ''.join(f'<LEDGER NAME="{name}"><GUID>{key}</GUID><ALTERID>2</ALTERID><PARENT>{group}</PARENT><OPENINGBALANCE>0</OPENINGBALANCE><CLOSINGBALANCE>{amount}</CLOSINGBALANCE></LEDGER>'
+                          for name,key,group,amount in [('Buyer','C1','Sundry Debtors',-50),('Sales','S1','Sales Accounts',50),('Vendor','V1','Sundry Creditors','')])
+        if kind == 'Voucher':
+            row = ('<VOUCHER><GUID>sale1</GUID><DATE>20250401</DATE><VOUCHERTYPENAME>Sales</VOUCHERTYPENAME>'
+                   '<UDF:CUSTOM>ignore</UDF:CUSTOM><ALLLEDGERENTRIES.LIST><LEDGERNAME>Buyer</LEDGERNAME><AMOUNT>-50</AMOUNT></ALLLEDGERENTRIES.LIST>'
+                   '<ALLLEDGERENTRIES.LIST><LEDGERNAME>Sales</LEDGERNAME><AMOUNT>50</AMOUNT></ALLLEDGERENTRIES.LIST></VOUCHER>')
+        if kind == 'Bill':
+            row = '<BILL><NAME>INV1</NAME><LEDGERNAME>Buyer</LEDGERNAME><BILLDATE>20250401</BILLDATE><CLOSINGBALANCE>-50</CLOSINGBALANCE></BILL>'
         body = ('<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DATA><COLLECTION>' +
                 row + '</COLLECTION></DATA></BODY></ENVELOPE>').encode()
         self.send_response(200)

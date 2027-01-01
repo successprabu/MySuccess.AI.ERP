@@ -107,3 +107,29 @@ jq -e '.revision == 2 and .sheet.total == 12980 and .approved == null' /tmp/body
 expect 200 POST "/api/quotations/$Q2/review" '{"approve":false}' "$ADMIN"
 expect 409 POST "/api/quotations/$Q2/review" "$review" "$ADMIN"
 expect 409 GET "/api/quotations/$Q2/pdf" "" "$ADMIN"
+
+expect 403 GET /api/tally/pilot/finance "" "$VIEWER"
+expect 204 POST /api/tally/pilot/finance/request "" "$ADMIN"
+finance=$(jq -nc --arg run "$(cat /proc/sys/kernel/random/uuid)" --arg at "$(date -u +%FT%T.%3NZ)" '{
+ run:$run,company:"Pilot",captured:$at,book:{company:"Pilot",from:"2025-04-01",to:"2026-03-31",
+ ledgers:[{name:"Buyer",guid:"C",parent:"Sundry Debtors",openingBalance:0,closingBalance:-100,alterId:2},
+ {name:"Supplier",guid:"S",parent:"Sundry Creditors",openingBalance:0,closingBalance:null},
+ {name:"Sales",guid:"A",parent:"Sales Accounts",openingBalance:0,closingBalance:100}],
+ vouchers:[{guid:"V",voucherType:"Sales",date:"2025-04-01",entries:[{ledgerName:"Buyer",amount:-100},{ledgerName:"Sales",amount:100}]},
+ {guid:"T",voucherType:"Attendance",date:"2025-04-02",entries:[{ledgerName:"",amount:null}]}]}}')
+send_finance() {
+ local code
+ code=$(curl -sS -o /tmp/body -w '%{http_code}' "$BASE/api/tally/finance" -H 'Content-Type: application/json' -H "X-Connector-Key: $CONNECTOR_KEY" -d "$2")
+ [[ "$code" == "$1" ]] || { echo "FAIL finance $code"; exit 1; }
+ echo "PASS finance $1"
+}
+expect 401 POST /api/tally/finance "$finance"
+send_finance 204 "$finance"
+send_finance 204 "$finance"
+expect 200 GET /api/tally/pilot/finance "" "$ADMIN"
+jq -e '.report.accounts[1].ledger.closingBalance==null and .report.accounts[1].role=="Supplier" and .report.accounts[0].difference==0 and .report.transactions[1].status=="Attendance" and .totals[0].value==100 and (.history|length)==1 and .pending==false' /tmp/body
+for change in '.book.vouchers[0].entries[0].amount=-1' '.book.vouchers=[]' '.book.ledgers[0].alterId=1' '.book.vouchers[0].date="2026-04-01"' '.book.ledgers[0].guid="S"'; do
+ send_finance 409 "$(jq -c --arg run "$(cat /proc/sys/kernel/random/uuid)" --arg at "$(date -u +%FT%T.%3NZ)" '.run=$run|.captured=$at' <<<"$finance" | jq -c "$change")"
+done
+expect 200 GET /api/tally/pilot/finance "" "$ADMIN"
+jq -e '.stale and .totals[0].value==100 and (.history|length)==6' /tmp/body

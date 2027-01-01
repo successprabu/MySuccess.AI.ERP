@@ -4,7 +4,7 @@ if ($LASTEXITCODE -ne 0) { throw "LocalDB required" }
 $mock = Start-Process python -ArgumentList "tests/mock-tally.py" -WindowStyle Hidden -PassThru
 $pilot = $null
 try {
-    Set-Content -LiteralPath company.txt -Value @("Fictional Pilot","19000")
+    Set-Content -LiteralPath company.txt -Value @("Fictional Pilot","19000","2025")
     $pilot = Start-Process -FilePath (Resolve-Path kit/Api.exe) -ArgumentList "--local-pilot=true" -WorkingDirectory (Resolve-Path kit) -WindowStyle Hidden -PassThru -RedirectStandardInput company.txt -RedirectStandardOutput pilot.log -RedirectStandardError pilot.err
     $base = 'http://127.0.0.1:5084'
     for ($i = 0; $i -lt 60; $i++) {
@@ -29,6 +29,15 @@ try {
     if ($stock[0].quantity -ne 600) { throw 'Wrong stock' }
     $buyers = Invoke-RestMethod "$base/api/tally/pilot/masters?kind=Customer&page=0" -Headers $headers
     if ($buyers.rows[0].row.name -ne 'Buyer') { throw 'Wrong customer' }
+    for ($i=0; $i -lt 25; $i++) {
+        $finance = Invoke-RestMethod "$base/api/tally/pilot/finance" -Headers $headers
+        if ($finance.last -and !$finance.stale) { break }
+        Start-Sleep -Seconds 2
+    }
+    if ($finance.report.accounts.Count -ne 3 -or $finance.totals[0].value -ne 50 -or $finance.report.bills[0].closingBalance -ne -50) {
+        throw "Finance import failed $($finance.history[0].payload)"
+    }
+    Write-Output "PASS Windows finance ledger, voucher and bill imports"
     Write-Output "PASS Windows LocalDB UI and connector import"
 } finally {
     if ($pilot -and !$pilot.HasExited) { $pilot.Kill($true) }

@@ -21,6 +21,10 @@ internal sealed class LocalPilot(string company, int port, string key, string se
         var raw = Console.ReadLine()?.Trim();
         var port = string.IsNullOrEmpty(raw) ? 9000 : int.Parse(raw);
         if (port is < 1 or > 65535 or 5084) throw new InvalidOperationException("Invalid port.");
+        Console.Write("Financial year starting April [2025]: ");
+        var yearInput = Console.ReadLine()?.Trim();
+        var year = string.IsNullOrEmpty(yearInput) ? 2025 : int.Parse(yearInput);
+        if (year is < 1900 or > 9998) throw new InvalidOperationException("Invalid year.");
         var key = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         var setup = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
         var suffix = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(company)))[..16];
@@ -29,6 +33,7 @@ internal sealed class LocalPilot(string company, int port, string key, string se
         config.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["ConnectionStrings:Erp"] = $@"Server=(localdb)\MSSQLLocalDB;Database=MySuccessPilot_{suffix};Integrated Security=True;TrustServerCertificate=True",
+            ["Tally:Finance"] = "true", ["Tally:From"] = $"{year}-04-01", ["Tally:To"] = $"{year+1}-03-31",
             ["Database:MigrateOnStartup"] = "true",
             ["CompanyId"] = "00000000-0000-0000-0000-000000000004",
             ["AllowedHosts"] = "127.0.0.1",
@@ -56,6 +61,9 @@ internal sealed class LocalPilot(string company, int port, string key, string se
         {
             WorkingDirectory = folder, UseShellExecute = false
         };
+        start.Environment["Tally__Finance"] = "true";
+        start.Environment["Tally__From"] = app.Configuration["Tally:From"];
+        start.Environment["Tally__To"] = app.Configuration["Tally:To"];
         start.Environment["Tally__Company"] = company;
         start.Environment["Tally__Enabled"] = "true";
         start.Environment["Tally__Preview"] = "false";

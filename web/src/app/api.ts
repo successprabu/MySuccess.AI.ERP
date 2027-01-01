@@ -4,17 +4,23 @@ const origin = ['localhost', '127.0.0.1'].includes(location.hostname)
   ? '' : 'https://mysuccesserpapi-hegbf4ckhqd0h0bq.southindia-01.azurewebsites.net';
 
 // The token lives only for this browser tab.
+const activeCompany = sessionStorage.getItem('erp-company');
 export const token = signal(sessionStorage.getItem('erp-token') ?? '');
 export function setToken(value: string) {
   token.set(value);
   if (value) sessionStorage.setItem('erp-token', value);
-  else sessionStorage.removeItem('erp-token');
+  else {
+    sessionStorage.removeItem('erp-token');
+    sessionStorage.removeItem('erp-company');
+  }
 }
 
 export async function api<T = void>(path: string, method = 'GET', body?: unknown): Promise<T> {
   const headers: Record<string, string> = {};
   if (body) headers['Content-Type'] = 'application/json';
   if (token()) headers['Authorization'] = `Bearer ${token()}`;
+  if (token() && activeCompany && sessionStorage.getItem('erp-company') === activeCompany)
+    headers['X-Erp-Company'] = activeCompany;
   let response: Response;
   try {
     response = await fetch(origin + path, {method, headers, body: body ? JSON.stringify(body) : undefined});

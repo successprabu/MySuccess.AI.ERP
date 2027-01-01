@@ -152,6 +152,22 @@ if [[ "${Tally__CloudTest:-}" == true ]]; then
   # Only the ephemeral CI SQL container can seed a second tenant.
   docker exec "$SQL_CONTAINER" /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Ci-Only-Password-123!' -b -d erp -Q "SET QUOTED_IDENTIFIER ON; UPDATE AspNetUsers SET CompanyId='22222222-2222-2222-2222-222222222222' WHERE Email='second@example.com'"
   OTHER=$(login second@example.com 'Other-Test-123!')
+  expect 200 GET /api/auth/companies "" "$ADMIN"
+  jq -e '(.companies|length)==2' /tmp/body
+  expect 200 GET /api/auth/companies "" "$OTHER"
+  jq -e '(.companies|length)==1' /tmp/body
+  sibling=33333333-3333-3333-3333-333333333333
+  scoped() {
+    test "$(curl -sS -o /tmp/scope -w '%{http_code}' -H "Authorization: Bearer $1" -H "X-Erp-Company: $2" "$BASE$3")" = "$4"
+  }
+  scoped "$ADMIN" "$sibling" /api/customers 200
+  jq -e 'length==0' /tmp/scope
+  scoped "$ADMIN" "$sibling" "/api/quotations/$Q/pdf" 404
+  scoped "$VIEWER" "$sibling" /api/customers 403
+  scoped "$OTHER" "$sibling" /api/customers 403
+  scoped "$OTHER" 00000000-0000-0000-0000-000000000001 /api/users 403
+  scoped "$ADMIN" 22222222-2222-2222-2222-222222222222 /api/tally/pilot/finance 403
+  echo 'PASS company switch and cross-client denials'
   expect 404 GET "/api/quotations/$Q/pdf" "" "$OTHER"
   expect 404 POST "/api/tally/pilot/$row/accept" "$data" "$OTHER"
   for resource in customers products enquiries tally/stock quotations; do

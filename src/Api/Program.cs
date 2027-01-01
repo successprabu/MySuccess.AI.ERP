@@ -13,6 +13,9 @@ var pilot = args.Contains("--local-pilot=true") ? LocalPilot.Configure(builder) 
 var azureTest = pilot == null && Environment.GetEnvironmentVariable("WEBSITE_SITE_NAME") == "mysuccesserpapi";
 if (azureTest)
 {
+    config["Clients:erp-test:Primary"] = config["CompanyId"];
+    config[$"Clients:erp-test:Companies:{config.GetValue<Guid>("CompanyId"):N}"] = "Bhrama Enterprises";
+    config["Clients:erp-test:Companies:33333333333333333333333333333333"] = "Second test company";
     config["Tally:CloudTest"] = "true";
     config["Tally:Company"] = "Bhrama Enterprises";
     config["Tally:From"] = "2025-04-01";
@@ -25,7 +28,7 @@ var hasDatabase = !string.IsNullOrWhiteSpace(connection);
 var origins = config.GetSection("Cors:Origins").Get<string[]>() ?? [];
 
 builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
-    policy.WithOrigins(origins).WithMethods("GET", "POST", "PUT").WithHeaders("Content-Type", "Authorization")));
+    policy.WithOrigins(origins).WithMethods("GET", "POST", "PUT").WithHeaders("Content-Type", "Authorization", "X-Erp-Company")));
 builder.Services.AddValidation();
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddOpenApi(options => options.AddDocumentTransformer((document, _, _) =>
@@ -81,6 +84,7 @@ app.UseRateLimiter();
 if (hasDatabase)
 {
     app.UseAuthentication();
+    app.UseCompanyAccess(config);
     app.UseAuthorization();
     app.Use(async (context, next) =>
     {

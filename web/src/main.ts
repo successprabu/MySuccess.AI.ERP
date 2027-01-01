@@ -40,6 +40,15 @@ const pages: Record<string, Page> = {
     <header>
       <strong>MySuccess / ERP</strong>
       @if(token()){
+        @if(companies().length > 1){
+          <label>Company
+            <select #company (change)="switchCompany(company.value)">
+              @for(c of companies(); track c.id){
+                <option [value]="c.id" [selected]="c.id===activeCompany()">{{c.name}}</option>
+              }
+            </select>
+          </label>
+        }
         <span>{{email()}} ({{roles().join(', ')}})</span>
         <button class="secondary" (click)="signOut()">Sign out</button>
       }
@@ -101,6 +110,13 @@ const pages: Record<string, Page> = {
 class App {
   pages = pages;
   token = token;
+  companies = signal<{id:string; name:string}[]>([]);
+  activeCompany = signal('');
+  switchCompany(id:string) {
+    if (!this.companies().some(c => c.id === id)) return;
+    sessionStorage.setItem('erp-company', id);
+    location.reload();
+  }
   email = signal('');
   roles = signal<string[]>([]);
   current = signal('Dashboard');
@@ -121,13 +137,16 @@ class App {
     }
     effect(() => {
       if (token()) untracked(() => this.loadMe());
-      else { this.roles.set([]); this.current.set('Dashboard'); }
+      else { this.companies.set([]); this.roles.set([]); this.current.set('Dashboard'); }
     });
   }
 
   async loadMe() {
     try {
       const me = await api<{email: string; roles: string[]}>('/api/auth/me');
+      const scope = await api<{active:string; companies:{id:string; name:string}[]}>('/api/auth/companies');
+      this.activeCompany.set(scope.active);
+      this.companies.set(scope.companies);
       this.email.set(me.email);
       this.roles.set(me.roles);
       this.error.set('');

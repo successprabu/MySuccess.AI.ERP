@@ -4,7 +4,11 @@ Use the [Windows instructions](../azure-test/README.txt). Azure App Service hold
 
 ## Company boundaries
 
-Each subscribing business needs a distinct immutable CompanyId, its own users and an independently revocable connector key. A customer master is a buyer within that business. Tenant admins create users only in their own company. Never move a user between companies while tokens are active. User emails are globally unique in this pilot.
+Configure Clients:{client}:Primary with the primary company GUID and Clients:{client}:Companies:{company GUID without hyphens} with each display name, including the primary company. Duplicate ownership fails startup. Unlisted companies are isolated. GET /api/auth/companies lists permitted choices. X-Erp-Company selects one authorized company per request. The hosted test admin can switch between Bhrama Enterprises and an empty second company without an accounting connection. All primary company admins have group access, so assign that role only to client-wide administrators. Other users stay in their home company. Company selection reloads the UI and discards unsaved edits.
+
+Messaging is pending. Bind each mailbox, WhatsApp business number, conversation, attachment, queue item and delivery log to a verified client and company. Reject ambiguous routing and test replay and cross-client access before enabling any delivery.
+
+Each company needs a distinct immutable CompanyId, its own users and an independently revocable connector key. A customer master is a buyer within that business. Tenant admins create users only in their own company. Never move a user between companies while tokens are active. User emails are globally unique in this pilot.
 
 The server resolves the signed-in company for staff. For connectors it looks up the SHA-256 verifier, checks the tenant and active provider, and rejects expired or revoked keys. Never send the key in a URL. The test installer checks the provider, name and period before sending. Don't share devices or keys across tenants.
 

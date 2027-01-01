@@ -197,7 +197,7 @@ export class TallyPilot implements OnInit, OnDestroy {
       this.rows.set(result.rows);
       this.total.set(result.total);
       this.page.set(page);
-    } catch(e) { this.error.set((e as Error).message); }
+    } catch(e) { this.status.set(null); this.error.set((e as Error).message); }
     finally { this.busy.set(false); }
   }
 }

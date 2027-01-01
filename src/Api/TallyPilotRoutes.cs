@@ -37,6 +37,17 @@ public static partial class TallyPilotRoutes
     static int Age(AccountingProfile config) => Math.Clamp(config.GetValue("Tally:FreshMinutes", 30), 1, 1440);
     static bool IsMaster(TallyEntry e) => e.Kind is "Product" or "Customer";
 
+    internal static string Availability(bool enabled, DateTime? stamp, string? result, DateTime cutoff) =>
+        !enabled ? "Disconnected" : stamp == null ? "Waiting" : stamp < cutoff ? "No recent report" :
+        result == "Tally unavailable" ? "Offline" : result?.StartsWith("OK ") == true ? "Online" : "Sync error";
+
+    internal static async Task<string> StockStatus(ErpDb db, Guid company, AccountingProfile config)
+    {
+        var latest = await db.TallyEntries.AsNoTracking().Where(x => x.CompanyId == company && x.Kind == "Run")
+            .OrderByDescending(x => x.Id).Select(x => new { x.Stamp,x.Payload }).FirstOrDefaultAsync();
+        return Availability(await Paired(db,company,config),latest?.Stamp,latest?.Payload,DateTime.UtcNow.AddMinutes(-Delay(config)));
+    }
+
     public static void MapTallyPilot(this IEndpointRouteBuilder app)
     {
         var admin = app.MapGroup("/api/tally/pilot").RequireAuthorization(p => p.RequireRole(Roles.Admin));
@@ -59,9 +70,7 @@ public static partial class TallyPilotRoutes
                 .Select(x => (DateTime?)x.Stamp).SingleOrDefaultAsync();
             var latest = history.FirstOrDefault();
             var cutoff = DateTime.UtcNow.AddMinutes(-Delay(config));
-            var availability = !enabled ? "Disconnected" : latest == null ? "Waiting" :
-                latest.Stamp < cutoff ? "No recent report" : latest.result == "Tally unavailable" ? "Offline" :
-                latest.result.StartsWith("OK ") ? "Online" : "Sync error";
+            var availability = Availability(enabled,latest?.Stamp,latest?.result,cutoff);
             var delayed = enabled && (last == null || last < cutoff);
             var financeDelayed = finance && (financeLast == null || financeLast < cutoff);
             return new { availability, delayed, finance, financeLast, financeDelayed, delayMinutes = Delay(config),
@@ -109,10 +118,10 @@ public static partial class TallyPilotRoutes
                 var company = user.CompanyId();
                 var e = await db.TallyEntries.SingleOrDefaultAsync(x => x.CompanyId == company && x.Id == id);
                 if (e == null || !IsMaster(e)) return Results.NotFound();
-                if (company != config.GetValue<Guid>("CompanyId") || e.Stamp != input.Stamp ||
+                var cutoff = DateTime.UtcNow.AddMinutes(-Delay(config));
+                if (!await Paired(db,company,config) || e.Stamp != input.Stamp ||
                     !await db.TallyEntries.AnyAsync(x => x.CompanyId == company && x.Kind == "MasterCursor" &&
-                        x.Stamp >= DateTime.UtcNow.AddMinutes(-Age(config)) && x.Accepted == config.Provider) &&
-                        e.Stamp < DateTime.UtcNow.AddMinutes(-Age(config)) ||
+                        x.Stamp >= cutoff && x.Accepted == config.Provider) ||
                     !await db.TallyEntries.AnyAsync(x => x.CompanyId == company && x.Kind == "State" &&
                         x.Payload == "OK" && x.Accepted == config["Tally:Company"]))
                     return Results.Conflict(new { error = "Sync and refresh before applying this revision." });

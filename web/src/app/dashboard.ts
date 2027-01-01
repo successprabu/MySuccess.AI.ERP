@@ -1,4 +1,4 @@
-import { Component, OnInit, signal } from '@angular/core';
+import { Component, OnInit, OnDestroy, signal } from '@angular/core';
 import { api, ist } from './api';
 import { Enquiry } from './enquiries';
 
@@ -7,6 +7,7 @@ interface Summary {
   products: number;
   byStatus: {status: string; count: number}[];
   recent: Enquiry[];
+  tallyStatus:string;
   tallyLastSyncUtc: string | null;
 }
 
@@ -16,6 +17,12 @@ interface Summary {
     <h1>Dashboard</h1>
     @if(error()){<p role="alert">{{error()}}</p>}
     @if(data(); as d){
+      <section class="panel" aria-live="polite" [style.border-left]="d.tallyStatus==='Online'?'5px solid #00726c':'5px solid #b45c14'">
+        <strong>Tally · {{d.tallyStatus}}</strong>
+        <p>Last successful stock sync · {{d.tallyLastSyncUtc ? ist(d.tallyLastSyncUtc)+' IST' : 'Waiting'}}</p>
+        @if(d.tallyStatus==='Offline'){<p role="alert">Tally is unavailable. Open the correct company. The connector will retry.</p>}
+        @if(d.tallyStatus==='No recent report' || d.tallyStatus==='Sync error'){<p role="alert">Stock updates delayed. Check Tally sync before quoting.</p>}
+      </section>
       <div class="cards">
         <div class="panel"><small>Customers</small><strong>{{d.customers}}</strong></div>
         <div class="panel"><small>Products</small><strong>{{d.products}}</strong></div>
@@ -32,18 +39,28 @@ interface Summary {
           } @empty {<tr><td colspan="3">No enquiries yet.</td></tr>}
         </table>
       </section>
-      <p>Tally stock last synced: {{d.tallyLastSyncUtc ? ist(d.tallyLastSyncUtc) : 'never'}}</p>
     } @else if(!error()) {<p>Loading...</p>}`
 })
-export class Dashboard implements OnInit {
+export class Dashboard implements OnInit, OnDestroy {
   ist = ist;
   statuses = ['Review', 'Open', 'Quoted', 'Closed'];
   data = signal<Summary | undefined>(undefined);
   error = signal('');
   count = (d: Summary, status: string) => d.byStatus.find(x => x.status === status)?.count ?? 0;
 
-  async ngOnInit() {
+  timer?:number;
+  private loading=false;
+  ngOnInit() {
+    this.refresh();
+    this.timer=window.setInterval(()=>{if(!document.hidden) this.refresh();},60000);
+  }
+  ngOnDestroy(){window.clearInterval(this.timer);}
+  async refresh() {
+    if(this.loading) return;
+    this.loading=true;
+    this.error.set('');
     try { this.data.set(await api<Summary>('/api/dashboard')); }
-    catch (e) { this.error.set((e as Error).message); }
+    catch (e) { this.data.set(undefined); this.error.set((e as Error).message); }
+    finally {this.loading=false;}
   }
 }

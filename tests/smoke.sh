@@ -154,6 +154,25 @@ expect 200 GET "/api/tally/pilot/masters?kind=Product&page=0" "" "$ADMIN"
 data=$(jq -c '.rows[0] | {stamp,targetId,price:11}' /tmp/body)
 expect 204 POST "/api/tally/pilot/$row/accept" "$data" "$ADMIN"
 echo "PASS price change requires fresh admin approval"
+if [[ "${Tally__CloudTest:-}" == true ]]; then
+  # Age fixtures only in the ephemeral CI SQL container.
+  age_test() {
+    docker exec "$SQL_CONTAINER" /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Ci-Only-Password-123!' -b -d erp -Q "SET QUOTED_IDENTIFIER ON; UPDATE TallyEntries SET Stamp=DATEADD(minute,$1,Stamp) WHERE CompanyId='00000000-0000-0000-0000-000000000001' AND Kind IN ($2)"
+  }
+  age_test -11 "'Run','MasterCursor'"
+  expect 200 GET /api/dashboard "" "$ADMIN"
+  jq -e '.tallyStatus=="No recent report"' /tmp/body
+  expect 200 GET /api/tally/pilot/status "" "$ADMIN"
+  jq -e '.delayed and .stale' /tmp/body
+  expect 200 GET "/api/quotations/readiness/$ID" "" "$ADMIN"
+  jq -e '.ready==false and (.reason|contains("delayed"))' /tmp/body
+  age_test 11 "'Run','MasterCursor'"
+  age_test -44640 "'PriceCheck'"
+  expect 200 GET "/api/quotations/readiness/$ID" "" "$ADMIN"
+  jq -e '.ready==false and (.reason|contains("price approval"))' /tmp/body
+  age_test 44640 "'PriceCheck'"
+  echo 'PASS missed reports and expired price checks'
+fi
 expect 200 POST /api/quotations/draft "$(jq -c '.previousRevision=1' <<<"$draft")" "$ADMIN"
 Q2=$(jq .id /tmp/body)
 jq -e '.revision == 2 and .sheet.total == 1298 and .approved == null' /tmp/body

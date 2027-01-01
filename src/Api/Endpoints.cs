@@ -144,7 +144,7 @@ public static class Endpoints
             return await Save(db, () => Results.NoContent());
         }).RequireAuthorization(p => p.RequireRole(Roles.Admin, Roles.Sales));
 
-        api.MapGet("/dashboard", async (ClaimsPrincipal user, ErpDb db) =>
+        api.MapGet("/dashboard", async (ClaimsPrincipal user, ErpDb db, AccountingProfile config) =>
         {
             var company = user.CompanyId();
             var enquiries = db.Enquiries.Where(x => x.CompanyId == company);
@@ -159,6 +159,7 @@ public static class Endpoints
                 products = await db.Products.CountAsync(x => x.CompanyId == company && x.IsActive),
                 byStatus = byStatus.Select(x => new { status = x.Status.ToString(), x.Count }),
                 recent = await enquiries.OrderByDescending(x => x.Id).Take(5).Select(Summary).ToListAsync(),
+                tallyStatus = await TallyPilotRoutes.StockStatus(db,company,config),
                 tallyLastSyncUtc = lastSync is null ? (DateTime?)null : DateTime.SpecifyKind(lastSync.Value, DateTimeKind.Utc)
             };
         });

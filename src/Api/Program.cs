@@ -88,7 +88,8 @@ if (hasDatabase)
     app.UseAuthorization();
     app.Use(async (context, next) =>
     {
-        if (context.Request.Path.StartsWithSegments("/api/tally") || context.Request.Path.StartsWithSegments("/api/quotations"))
+        if (context.Request.Path.StartsWithSegments("/api/tally") || context.Request.Path.StartsWithSegments("/api/quotations") ||
+            context.Request.Path.StartsWithSegments("/api/dashboard"))
         {
             context.Response.Headers.CacheControl = "private, no-store";
             var services = context.RequestServices;

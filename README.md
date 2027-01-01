@@ -2,6 +2,10 @@
 
 Enquiry-to-payment pilot with role-based access, dashboard, customer and product masters, enquiries, versioned quotations, approved PDF downloads and read-only Tally stock import. Customer delivery, purchase orders, dispatch, invoicing and collections are pending.
 
+## Phase 4.6 and 5.0
+
+See [availability, optional startup and reviewed enquiry import](docs/availability.md). Drafting now requires fresh synced stock and current admin price confirmation for all lines. Use Tally sync to reconfirm existing mappings.
+
 ## Phase 3 · Quotations
 
 1. Add an active customer with a verified email and active products with positive INR prices. Create an enquiry and change Review to Open.

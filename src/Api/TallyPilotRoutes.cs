@@ -53,9 +53,21 @@ public static partial class TallyPilotRoutes
             var state = await entries.SingleOrDefaultAsync(x => x.Kind == "State");
             var enabled = await Paired(db,company,config);
             var cloud = Cloud(config) && company == config.GetValue<Guid>("CompanyId");
-            return new { enabled, cloud, company = enabled || cloud ? config["Tally:Company"] : null, history, last,
+            var period = config["Tally:From"] + "_" + config["Tally:To"];
+            var finance = enabled && config.GetValue<bool>("Tally:Finance");
+            var financeLast = await entries.Where(x => x.Kind == "FinanceCursor" && x.SourceKey == period && x.Accepted == config.Provider)
+                .Select(x => (DateTime?)x.Stamp).SingleOrDefaultAsync();
+            var latest = history.FirstOrDefault();
+            var cutoff = DateTime.UtcNow.AddMinutes(-Delay(config));
+            var availability = !enabled ? "Disconnected" : latest == null ? "Waiting" :
+                latest.Stamp < cutoff ? "No recent report" : latest.result == "Tally unavailable" ? "Offline" :
+                latest.result.StartsWith("OK ") ? "Online" : "Sync error";
+            var delayed = enabled && (last == null || last < cutoff);
+            var financeDelayed = finance && (financeLast == null || financeLast < cutoff);
+            return new { availability, delayed, finance, financeLast, financeDelayed, delayMinutes = Delay(config),
+                enabled, cloud, company = enabled || cloud ? config["Tally:Company"] : null, history, last,
                 pending = state?.Payload == "Requested", freshMinutes = Age(config),
-                stale = last == null || last < DateTime.UtcNow.AddMinutes(-Age(config)) || state?.Payload == "Failed" };
+                stale = availability != "Online" || delayed || last == null || last < DateTime.UtcNow.AddMinutes(-Age(config)) || state?.Payload == "Failed" };
         });
         admin.MapGet("/masters", async (ClaimsPrincipal user, ErpDb db, string kind, int page, string? q) =>
         {
@@ -108,7 +120,7 @@ public static partial class TallyPilotRoutes
                     return Results.Conflict(new { error = "This source already has a mapping." });
                 var r = Read(e);
                 if (r.BalanceMissing) return Results.Conflict(new { error = "Verify the closing quantity in Tally and sync again." });
-                if (e.Accepted == Master(r)) return Results.NoContent();
+                if (e.Kind == "Customer" && e.Accepted == Master(r)) return Results.NoContent();
                 CompanyRecord target;
                 if (e.Kind == "Customer")
                 {
@@ -139,6 +151,9 @@ public static partial class TallyPilotRoutes
                             return Results.BadRequest(new { error = "Enter a unique SKU." });
                         db.Add(product = new Product { CompanyId = company, Name = r.Name, Unit = r.Unit!, Sku = input.Sku.Trim() });
                     }
+                    if (product.Id != 0 && await db.TallyEntries.AnyAsync(x => x.CompanyId == company &&
+                        x.Kind == "Product" && x.Id != e.Id && x.TargetId == product.Id))
+                        return Results.Conflict(new { error = "Another stock item already maps to this product." });
                     product.Name = r.Name;
                     product.Price = price;
                     target = product;
@@ -146,6 +161,16 @@ public static partial class TallyPilotRoutes
                 await db.SaveChangesAsync();
                 e.TargetId = target.Id;
                 e.Accepted = Master(r);
+                if (e.Kind == "Product")
+                {
+                    var priceCheck = await db.TallyEntries.SingleOrDefaultAsync(x => x.CompanyId == company &&
+                        x.Kind == "PriceCheck" && x.SourceKey == e.SourceKey);
+                    if (priceCheck == null) db.Add(priceCheck = new TallyEntry { CompanyId = company,
+                        Kind = "PriceCheck", SourceKey = e.SourceKey, Payload = "" });
+                    priceCheck.Stamp = DateTime.UtcNow;
+                    priceCheck.Payload = JsonSerializer.Serialize(input.Price!.Value);
+                    priceCheck.Accepted = config.Provider;
+                }
                 db.Add(new TallyEntry { CompanyId = company, Kind = "Approval", SourceKey = Guid.NewGuid().ToString("N"),
                     Stamp = DateTime.UtcNow, Payload = JsonSerializer.Serialize(new { e.Id, e.TargetId,
                         actor = user.FindFirstValue(ClaimTypes.NameIdentifier), input.Price, e.Stamp }) });

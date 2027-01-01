@@ -25,7 +25,7 @@ interface Revision {
   `],
   template: `
     <h1>Quotations</h1>
-    <p>Review the price and recipient before approval. No email is sent. Stock and delivery dates remain unconfirmed.</p>
+    <p>Review the price and recipient before approval. No email is sent. Stock is checked at draft and approval. No stock is reserved or delivery date promised.</p>
     <section class="panel">
       <div class="row">
         <label>Enquiry
@@ -41,10 +41,13 @@ interface Revision {
       @if(selected(); as e){
         @for(l of e.lines; track $index){<div>{{l.sku}} · {{l.quantity}} {{l.unit}}</div>}
         @if(canWrite() && (e.status === 'Open' || e.status === 'Quoted')){
+          @if(check(); as result){
+            <p role="status" [class.warn]="!result.ready">{{result.ready ? 'Stock and approved prices checked' : result.reason + ' Select Refresh to recheck.'}}</p>
+          }
           <form class="row" (submit)="$event.preventDefault(); draft(valid.value, rate.valueAsNumber)">
             <label>Valid through (IST)<input type="date" #valid required [value]="latest()?.sheet?.validUntil || ''"></label>
             <label>Tax (%)<input type="number" #rate min="0" max="100" step="0.01" required [value]="latest()?.sheet?.taxPercent ?? ''"></label>
-            <button [disabled]="busy() || !loaded()">{{latest() ? 'Create new revision' : 'Create draft'}}</button>
+            <button [disabled]="busy() || !loaded() || !check()?.ready">{{latest() ? 'Create new revision' : 'Create draft'}}</button>
           </form>
           <small>Uses current product prices. A new revision replaces any earlier approval.</small>
         } @else if(canWrite()){<p>Open this enquiry in Enquiries to create a draft.</p>}
@@ -78,7 +81,7 @@ interface Revision {
           <label class="check"><input #confirmed type="checkbox" [disabled]="!q.sheet.recipient" (change)="verified.set(confirmed.checked)">
             I verified the recipient, rates, tax and validity for this revision.</label>
           <div class="row">
-            <button [disabled]="busy() || !verified() || !q.sheet.recipient" (click)="review(q,true)">Approve quotation</button>
+            <button [disabled]="busy() || !check()?.ready || !verified() || !q.sheet.recipient" (click)="review(q,true)">Approve quotation</button>
             <button [disabled]="busy()" class="secondary" (click)="review(q,false)">Reject</button>
           </div>
         }
@@ -101,6 +104,7 @@ export class Quotations implements OnInit {
   error = signal('');
   verified = signal(false);
   loaded = signal(false);
+  check = signal<{ready:boolean;reason:string|null}|null>(null);
   money = inr.format;
   day = day;
   ist = ist;
@@ -111,9 +115,11 @@ export class Quotations implements OnInit {
   private async load() {
     this.verified.set(false);
     this.loaded.set(false);
+    this.check.set(null);
     this.history.set([]);
     this.enquiries.set(await api<Enquiry[]>('/api/enquiries'));
     if (this.id()) this.history.set(await api<Revision[]>('/api/quotations?enquiryId=' + this.id()));
+    if (this.id() && this.canWrite()) this.check.set(await api<{ready:boolean;reason:string|null}>('/api/quotations/readiness/'+this.id()));
     this.loaded.set(true);
   }
   draft(validUntil: string, taxPercent: number) {

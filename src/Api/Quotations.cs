@@ -63,7 +63,15 @@ public static class Quotations
             return rows.Select(View);
         });
 
-        routes.MapPost("/draft", (DraftQuote input, ClaimsPrincipal user, ErpDb db) => Write(db, async () =>
+        routes.MapGet("/readiness/{id:int}", async Task<IResult> (int id, ClaimsPrincipal user, ErpDb db, AccountingProfile config) =>
+        {
+            var enquiry = await Find(db,user.CompanyId(),id);
+            if (enquiry == null) return Results.NotFound();
+            var reason = await TallyPilotRoutes.BlockReason(db,config,enquiry);
+            return Results.Ok(new { ready = reason == null, reason });
+        }).RequireAuthorization(p => p.RequireRole(Roles.Admin, Roles.Sales));
+
+        routes.MapPost("/draft", (DraftQuote input, ClaimsPrincipal user, ErpDb db, AccountingProfile config) => Write(db, async () =>
         {
             if (input.TaxPercent is not decimal tax || tax is < 0 or > 100 || decimal.Round(tax, 2) != tax ||
                 input.ValidUntil < Today || input.PreviousRevision < 0)
@@ -73,6 +81,7 @@ public static class Quotations
             if (e == null) return Results.NotFound();
             if (e.Status is not (EnquiryStatus.Open or EnquiryStatus.Quoted))
                 return Conflict("Review and open this enquiry before drafting.");
+            if (await TallyPilotRoutes.BlockReason(db,config,e) is {} reason) return Conflict(reason);
             var sheet = Price(e, input.ValidUntil, tax);
             if (sheet == null || sheet.Items.Any(i => i.Amount <= 0))
                 return Conflict("Check the active customer, product units and positive prices.");
@@ -95,7 +104,7 @@ public static class Quotations
             return Results.Ok(View(draft));
         })).RequireAuthorization(p => p.RequireRole(Roles.Admin, Roles.Sales));
 
-        routes.MapPost("/{id:int}/review", (int id, ReviewQuote input, ClaimsPrincipal user, ErpDb db) => Write(db, async () =>
+        routes.MapPost("/{id:int}/review", (int id, ReviewQuote input, ClaimsPrincipal user, ErpDb db, AccountingProfile config) => Write(db, async () =>
         {
             var company = user.CompanyId();
             var q = await db.QuoteRevisions.SingleOrDefaultAsync(x => x.CompanyId == company && x.Id == id);
@@ -106,6 +115,7 @@ public static class Quotations
                 return Conflict("Only the latest pending revision on an open enquiry can be reviewed.");
             if (input.Approve == true)
             {
+                if (await TallyPilotRoutes.BlockReason(db,config,e) is {} reason) return Conflict(reason);
                 var email = Read(q).Recipient;
                 if (string.IsNullOrWhiteSpace(email) || input.ConfirmRecipient != email || !Current(q, e))
                     return Conflict("Verify the customer email, current prices and validity. Create a fresh revision if needed.");

@@ -2,6 +2,7 @@ import { Component, OnInit, OnDestroy, signal } from '@angular/core';
 import { api, day, ist, inr } from './api';
 
 interface Status {
+  availability:string; delayed:boolean; finance:boolean; financeLast:string|null; financeDelayed:boolean; delayMinutes:number;
   enabled: boolean; cloud: boolean; company: string | null; last: string | null;
   stale: boolean; pending: boolean; freshMinutes: number;
   history: {id:number; stamp:string; result:string}[];
@@ -37,7 +38,7 @@ const root = '/api/tally/pilot';
       @if(s.cloud){
         <section class="panel">
           <h2>Azure SQL test · {{s.company}}</h2>
-          <p>Sample data only · April 2025 to March 2026. Use Start-Azure-Test.cmd on the Tally PC. No LocalDB required.</p>
+          <p>Sample data only · April 2025 to March 2026. Use the Windows service or the console, never both.</p>
           @if(secret()){
             <label>Connector key · Copy now and keep private<input readonly autocomplete="off" [value]="secret()" (click)="$any($event.target).select()"></label>
             <button class="secondary" (click)="secret.set('')">Hide key</button>
@@ -52,8 +53,15 @@ const root = '/api/tally/pilot';
         <div class="meta">
           <div>
             <h2>{{s.company || 'Connector disabled'}}</h2>
-            <p [class.warn]="s.stale">{{!s.last ? 'Waiting for first sync' : s.stale ? 'Check connection or stale data' : 'Last sync successful'}}</p>
-            <small>Products, customers and stock · {{s.last ? ist(s.last) + ' IST' : 'No snapshot'}} · Fresh for {{s.freshMinutes}} min</small>
+            <p role="status" [class.good]="s.availability==='Online'" [class.warn]="s.stale"><strong>Tally · {{s.availability}}</strong></p>
+            @if(s.history[0]; as report){<small>Last report · {{ist(report.stamp)}} IST</small>}
+            @if(s.finance){<small>Last successful finance sync · {{s.financeLast ? ist(s.financeLast)+' IST' : 'Waiting'}}</small>}
+            @if(s.delayed || s.financeDelayed){
+              <p role="alert" class="warn">No successful {{s.delayed && s.financeDelayed ? 'stock or finance' : s.delayed ? 'stock' : 'finance'}} sync in {{s.delayMinutes}} minutes. Check the service, network and open company.</p>
+            }
+            @if(s.availability==='Offline'){<p role="alert">Open the correct company in TallyPrime. The service retries automatically.</p>}
+            @if(s.availability==='Sync error'){<p role="alert">Review the latest sync error below. Previous data is retained.</p>}
+            <small>Last successful stock and customer sync · {{s.last ? ist(s.last) + ' IST' : 'No snapshot'}} · Quote check within {{s.delayMinutes}} min</small>
           </div>
           <div class="row">
             <button class="secondary" (click)="refresh()" [disabled]="busy()">Refresh</button>
@@ -83,8 +91,8 @@ const root = '/api/tally/pilot';
               <div><strong>{{e.row.name}}</strong> · {{e.row.group}}
                 <small>Tally ID {{e.row.key}} @if(e.targetId){ · ERP #{{e.targetId}}}</small>
               </div>
-              @if(e.row.balanceMissing){<strong>Quantity unknown · Approval blocked</strong>} @else if(e.review){
-                <button class="secondary" [disabled]="busy() || s.stale || s.pending" (click)="reviewing.set(reviewing() === e.id ? 0 : e.id)">{{reviewing() === e.id ? 'Cancel' : 'Review'}}</button>
+              @if(e.row.balanceMissing){<strong>Quantity unknown · Approval blocked</strong>} @else if(e.review || kind()==='Product'){
+                <button class="secondary" [disabled]="busy() || s.stale || s.pending" (click)="reviewing.set(reviewing() === e.id ? 0 : e.id)">{{reviewing() === e.id ? 'Cancel' : e.review ? 'Review' : 'Reconfirm price'}}</button>
               } @else {<span class="good">Mapped</span>}
             </div>
             @if(kind() === 'Product'){
@@ -106,7 +114,7 @@ const root = '/api/tally/pilot';
                 </select></label>
                 @if(kind() === 'Product'){
                   @if(!e.targetId && chosen() === 0){<label>New SKU<input name="sku" maxlength="64" required></label>}
-                  <label>Approved price (INR)<input name="price" type="number" min="0.01" max="1000000000" step="0.01" [value]="e.row.rate ?? ''" required></label>
+                  <label>Approved price (INR) · Confirm before quoting<input name="price" type="number" min="0.01" max="1000000000" step="0.01" [value]="e.row.rate ?? ''" required></label>
                 }
                 <label><input type="checkbox" required>I verified this match and approve creating or updating the ERP master with the displayed Tally data.</label>
                 <button [disabled]="busy() || s.stale || s.pending">Apply to ERP</button>

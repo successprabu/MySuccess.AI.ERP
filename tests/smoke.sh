@@ -34,7 +34,7 @@ expect 201 POST /api/customers '{"name":"ABC Industries","email":"buyer@example.
 expect 400 POST /api/customers '{"name":""}' "$ADMIN"
 expect 201 POST /api/products '{"sku":"M10","name":"M10 bolt","unit":"Nos","price":10}' "$ADMIN"; PRODUCT=$(jq .id /tmp/body)
 expect 409 POST /api/products '{"sku":"M10","name":"Duplicate","unit":"Nos","price":1}' "$ADMIN"
-ENQUIRY="{\"customerId\":$CUSTOMER,\"source\":\"email\",\"eventId\":\"demo-01\",\"lines\":[{\"productId\":$PRODUCT,\"quantity\":1000}]}"
+ENQUIRY="{\"customerId\":$CUSTOMER,\"source\":\"email\",\"eventId\":\"demo-01\",\"lines\":[{\"productId\":$PRODUCT,\"quantity\":100}]}"
 expect 201 POST /api/enquiries "$ENQUIRY" "$ADMIN"; ID=$(jq .id /tmp/body)
 expect 409 POST /api/enquiries "$ENQUIRY" "$ADMIN"
 expect 204 PUT "/api/enquiries/$ID/status" '{"status":"Open"}' "$ADMIN"
@@ -78,11 +78,14 @@ for kind in Customer Product; do
   expect 200 GET "/api/tally/pilot/masters?kind=$kind&page=0" "" "$ADMIN"
   row=$(jq -r '.rows[0].id' /tmp/body)
   data=$(jq -c '.rows[0] | {stamp,sku:"TEST-SKU",price:12}' /tmp/body)
+  if [[ "$kind" == Product ]]; then
+    data=$(jq -c --argjson id "$PRODUCT" '.targetId=$id | .price=10' <<<"$data")
+  fi
   expect 403 POST "/api/tally/pilot/$row/accept" "$data" "$VIEWER"
   expect 204 POST "/api/tally/pilot/$row/accept" "$data" "$ADMIN"
 done
 expect 200 GET /api/products "" "$ADMIN"
-jq -e '[.[]|select(.sku=="TEST-SKU" and .price==12)]|length==1' /tmp/body
+jq -e '[.[]|select(.sku=="M10" and .price==10)]|length==1' /tmp/body
 expect 200 GET /api/customers "" "$ADMIN"
 jq -e '[.[]|select(.name=="Test buyer")]|length==1' /tmp/body
 resync() {
@@ -98,25 +101,47 @@ jq -e 'length == 1 and .[0].quantity == 590' /tmp/body
 expect 200 GET "/api/tally/pilot/masters?kind=Product&page=0" "" "$ADMIN"
 jq -e '.rows[0].review == false and .rows[0].targetId > 0' /tmp/body
 draft=$(jq -nc --argjson id "$ID" '{enquiryId:$id,previousRevision:0,taxPercent:18,validUntil:"2099-01-01"}')
+expect 403 GET "/api/quotations/readiness/$ID" "" "$VIEWER"
+expect 200 GET "/api/quotations/readiness/$ID" "" "$ADMIN"
+jq -e '.ready' /tmp/body
+sync_batch 204 "$(resync '.batch=null|.failure="Offline"')"
+expect 200 GET /api/tally/pilot/status "" "$ADMIN"
+jq -e '.availability=="Offline" and .stale and .last!=null' /tmp/body
+expect 409 POST /api/quotations/draft "$draft" "$ADMIN"
+sync_batch 204 "$(resync '.batch.products[0].quantity=99')"
+expect 409 POST /api/quotations/draft "$draft" "$ADMIN"
+sync_batch 204 "$(resync '.batch.products[0].quantity=590')"
+expect 200 GET /api/tally/pilot/status "" "$ADMIN"
+jq -e '.availability=="Online" and (.delayed|not)' /tmp/body
+echo "PASS offline hold, insufficient stock and automatic recovery"
 expect 403 POST /api/quotations/draft "$draft" "$VIEWER"
 expect 200 POST /api/quotations/draft "$draft" "$ADMIN"
 Q=$(jq .id /tmp/body)
-jq -e '.sheet.total == 11800 and .revision == 1' /tmp/body
+jq -e '.sheet.total == 1180 and .revision == 1' /tmp/body
 expect 200 POST /api/quotations/draft "$draft" "$ADMIN"
 test "$Q" = "$(jq .id /tmp/body)"
 expect 409 GET "/api/quotations/$Q/pdf" "" "$ADMIN"
 review='{"approve":true,"confirmRecipient":"buyer@example.com"}'
 expect 403 POST "/api/quotations/$Q/review" "$review" "$VIEWER"
 expect 409 POST "/api/quotations/$Q/review" '{"approve":true,"confirmRecipient":"wrong@example.com"}' "$ADMIN"
+sync_batch 204 "$(resync '.batch.products[0].quantity=0')"
+expect 409 POST "/api/quotations/$Q/review" "$review" "$ADMIN"
+sync_batch 204 "$(resync '.batch.products[0].quantity=590')"
 expect 200 POST "/api/quotations/$Q/review" "$review" "$ADMIN"
 expect 200 GET "/api/quotations/$Q/pdf" "" "$ADMIN"
 grep -aq '^%PDF-' /tmp/body
 expect 200 GET "/api/quotations?enquiryId=$ID" "" "$VIEWER"
-expect 200 PUT "/api/products/$PRODUCT" '{"sku":"M10","name":"M10 bolt","unit":"Nos","price":11}' "$ADMIN"
+expect 200 PUT "/api/products/$PRODUCT" '{"sku":"M10","name":"Test bolt","unit":"Nos","price":11}' "$ADMIN"
 expect 409 GET "/api/quotations/$Q/pdf" "" "$ADMIN"
+expect 409 POST /api/quotations/draft "$(jq -c '.previousRevision=1' <<<"$draft")" "$ADMIN"
+jq -e '.error | contains("price approval")' /tmp/body
+expect 200 GET "/api/tally/pilot/masters?kind=Product&page=0" "" "$ADMIN"
+data=$(jq -c '.rows[0] | {stamp,targetId,price:11}' /tmp/body)
+expect 204 POST "/api/tally/pilot/$row/accept" "$data" "$ADMIN"
+echo "PASS price change requires fresh admin approval"
 expect 200 POST /api/quotations/draft "$(jq -c '.previousRevision=1' <<<"$draft")" "$ADMIN"
 Q2=$(jq .id /tmp/body)
-jq -e '.revision == 2 and .sheet.total == 12980 and .approved == null' /tmp/body
+jq -e '.revision == 2 and .sheet.total == 1298 and .approved == null' /tmp/body
 expect 200 POST "/api/quotations/$Q2/review" '{"approve":false}' "$ADMIN"
 expect 409 POST "/api/quotations/$Q2/review" "$review" "$ADMIN"
 expect 409 GET "/api/quotations/$Q2/pdf" "" "$ADMIN"
@@ -168,6 +193,7 @@ if [[ "${Tally__CloudTest:-}" == true ]]; then
   scoped "$OTHER" 00000000-0000-0000-0000-000000000001 /api/users 403
   scoped "$ADMIN" 22222222-2222-2222-2222-222222222222 /api/tally/pilot/finance 403
   echo 'PASS company switch and cross-client denials'
+  expect 404 GET "/api/quotations/readiness/$ID" "" "$OTHER"
   expect 404 GET "/api/quotations/$Q/pdf" "" "$OTHER"
   expect 404 POST "/api/tally/pilot/$row/accept" "$data" "$OTHER"
   for resource in customers products enquiries tally/stock quotations; do

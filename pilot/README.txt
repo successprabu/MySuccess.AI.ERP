@@ -1,31 +1,26 @@
-MySuccess AI ERP | Phase 4 | Windows x64 test kit
+MySuccess AI ERP | Phase 4.2 | Windows x64 LOCAL TEST ONLY
 
-1. Use the second Windows PC. Install SQL Server Express LocalDB and Tally.
-   The .NET runtime and Angular site are included in this package.
-2. Create a fictional company, for example ABC Industries Test. Close other
-   companies. Use a demo customer under Sundry Debtors and stock items with
-   base unit Nos, M10 bolts (600) and M12 nuts (500). Enable local XML HTTP
-   access in Tally on the configured port. Do not expose this port to the internet.
-3. Extract the entire ZIP. Run Start-Pilot.cmd. Enter the exact company
-   name and local Tally port. Leave the console open.
-4. Open http://127.0.0.1:5084/index.html on that PC. For first use choose
-   Set up the first administrator. Copy the temporary key from the local
-   console, choose a test login and a new password. Never share that key.
-5. Sign in and open Tally sync. Review items, customers, units, contacts,
-   warehouse totals and any standard selling rates before approving. Use a
-   unique SKU and a verified INR price or select an existing matching record.
-   The ERP never writes back to Tally. No customer messages are sent.
-6. Repeat Sync now. Confirm no duplicates. Reduce bolts to 590 in test Tally.
-   Request another sync and compare the ERP with the dated stock report.
-   Stop Tally and request another sync. The last good stock must remain and
-   the failure must appear in history. Restart Tally and retry.
-7. Ctrl+C stops the local pilot. The per-company MySuccessPilot_ database
-   remains under your local Windows account in MSSQLLocalDB. Reuse the exact
-   company name. Never enter client data, an Azure connection string or a
-   production connector key. Test results require client-side reconciliation
-   before any client rollout.
-
-The worker checks every five minutes and polls for manual requests every
-15 seconds. An offline ERP cannot record attempts. Review console messages.
-The XML adapter expects standard field names. Missing prices or godown details
-stay unverified. See docs/tally-pilot.md in the repository for limitations.
+1. Extract this whole ZIP to a new folder on the Tally test PC. Install
+   SQL Server Express LocalDB if missing. The kit includes .NET and Angular.
+2. Open only the sample company in TallyPrime. Start-Pilot.cmd prompts
+   for the exact company name, port (9000) and first year (2025 for
+   1 April 2025 through 31 March 2026). Keep the console open.
+3. Browse to http://127.0.0.1:5084/index.html. Use your existing pilot admin
+   or set up the first administrator with the key printed in the console.
+   Do not share the key. This login is local and separate from Azure.
+4. Open Tally finance. Check company and period. Sync finance requests
+   another read. Refresh reloads the latest saved report. After correcting
+   errors in the source, request another read. The previous snapshot is
+   retained on failure. Stock and finance are separate.
+5. To review a v0.3 export, choose Preview a v0.3 export and select all three
+   original files together (summary.json, ledgers.json and vouchers.json).
+   File preview is local, temporary and does not update saved data.
+   Back to sync restores the saved dashboard.
+6. Compare customers, suppliers, total voucher counts, type totals and all
+   Review differences against Tally. Expand voucher numbers for signed lines.
+   A blank closing amount stays unknown. Attendance is non-financial.
+   Bills depend on available reports. Never use pilot data for reminders.
+7. Tally sync handles product and customer master review separately.
+   Finance suppliers stay read-only. No accounting entries are created.
+8. Press Ctrl+C in the console to stop. Test data stays in the local
+   MySuccessPilot_ database. Do not use client data or expose any port.

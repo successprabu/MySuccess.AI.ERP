@@ -37,6 +37,16 @@ try {
     if ($finance.report.accounts.Count -ne 3 -or $finance.totals[0].value -ne 50 -or $finance.report.bills[0].closingBalance -ne -50) {
         throw "Finance import failed $($finance.history[0].payload)"
     }
+    $preview = @{
+        summary = '{"company":"Fictional Pilot","from":"2025-04-01","to":"2026-03-31","ledgerCount":1,"voucherCount":1}'
+        ledgers = '[{"name":"Example","parent":"Sundry Creditors","guid":"test","openingBalance":0,"closingBalance":null}]'
+        vouchers = '[{"voucherType":"Attendance","guid":"testV","date":"2025-04-01","entries":[{"ledgerName":"","amount":null}]}]'
+    }
+    $result = Invoke-RestMethod "$base/api/tally/pilot/finance/preview" -Method Post -ContentType application/json -Headers $headers -Body ($preview | ConvertTo-Json)
+    if (!$result.preview -or $result.report.transactions[0].status -ne "Attendance") { throw "Preview failed" }
+    $saved = Invoke-RestMethod "$base/api/tally/pilot/finance" -Headers $headers
+    if ($saved.report.accounts.Count -ne 3) { throw "Preview modified saved snapshot" }
+    Write-Output "PASS local v0.3 preview isolation"
     Write-Output "PASS Windows finance ledger, voucher and bill imports"
     Write-Output "PASS Windows LocalDB UI and connector import"
 } finally {

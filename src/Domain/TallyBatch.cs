@@ -44,8 +44,11 @@ public static partial class TallyXml
 
     public static TallyRow[] ReadMasters(string xml, bool customers, DateOnly today)
     {
+        var names = new NameTable();
+        var manager = new XmlNamespaceManager(names);
+        manager.AddNamespace("UDF", "urn:mysuccess:tally:udf");
         using var reader = XmlReader.Create(new StringReader(ControlReference().Replace(xml, "")),
-            new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 16000000 });
+            new XmlReaderSettings { NameTable = names, DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 16000000 }, new XmlParserContext(names, manager, null, XmlSpace.None));
         var doc = XDocument.Load(reader);
         if (doc.Root?.Name != "ENVELOPE" || doc.Descendants("LINEERROR").Any() ||
             doc.Descendants("STATUS").Any(x => x.Value.Trim() == "0") || !doc.Descendants("COLLECTION").Any())

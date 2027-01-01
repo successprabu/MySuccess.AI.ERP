@@ -46,6 +46,10 @@ In Hostinger Git, use `successprabu/MySuccess.AI.ERP`, branch `hostinger`, sourc
 
 If the site address changes, update `Cors__Origins__0` on the API. The API address is set in `web/src/app/api.ts`.
 
+## Phase 4.2 · Local Tally finance
+
+Download MySuccess-Tally-Finance-4.2-win-x64 from a successful CI run on phase-4/finance-pilot. Follow [the test kit instructions](pilot/README.txt) and [finance reconciliation guide](docs/finance-pilot.md). The local Windows pilot supports customer and supplier views, signed ledger reconciliation, a voucher register, optional bill balances and a temporary v0.3 file preview. No Azure deployment is required.
+
 ## Tally connector
 
 Phase 4 is an isolated, read-only pilot. Download the Windows x64 artifact from a successful CI run, extract it and follow [the second-PC checklist](pilot/README.txt). Use a fictional company and SQL Server Express LocalDB. Run Start-Pilot.cmd and open http://127.0.0.1:5084/index.html. The live website is separate. The Admin-only Tally sync page shows staged records, sync history, retry requests and mappings. No changes are sent to Tally.

@@ -1,0 +1,18 @@
+# Finance pilot on the second PC
+
+Use only the sample company. Follow [the launcher guide](../pilot/README.txt). This build extends the LocalDB pilot and preserves the existing standalone v0.3 export. It does not install a service. The test launcher runs the connector while the console is open. Choose the exact company name, local Tally port and financial year. The first year defaults to 2025.
+
+## Acceptance checks
+
+- Open Tally finance as local Admin. Compare ledger GUIDs, customer and supplier counts, voucher types, dates, signed entries and stock reports with Tally. Repeated imports must retain one snapshot per company and fiscal year. No production deployment or migration is part of this pilot.
+- For the earlier test export the comparison baseline is 53 ledgers, 14 direct debtors, 8 direct creditors, 44 vouchers, 43 balanced and one Attendance. Expect 12 unknown closing balances and one Profit & Loss difference. These are sample expectations only. Newer exports can differ. Treat calculated accounts as reconciliation exceptions, never as manual adjustments.
+- File preview accepts the three original JSON files from one v0.3 export. The local API validates company, period, counts, ledger names, GUIDs and financial lines. File origin is user asserted. Preview never persists data. v0.3 lacked cancelled and optional flags and bill reports. Use the fresh sync for those checks.
+- Customers and suppliers are read-only projections of direct Sundry Debtors and Sundry Creditors ledgers, keyed by GUID. Custom subgroups require verified mapping. Approving customer and product changes remains a separate operation under Tally sync. Supplier records do not create payable transactions.
+- Voucher totals count the positive side once. They exclude Attendance, optional and cancelled records. Receipts may include capital. Difference = closing minus opening minus signed movement. Missing balances are never converted to zero. Compare source results separately for calculated accounts, opening adjustments, bill allocations and amendments.
+- The optional Bill collection expects NAME, LEDGERNAME or PARENT, BILLDATE and signed CLOSINGBALANCE. Grouped sums are checked against party balances. Unknown or duplicate references, missing reports and mismatches need manual review. A report match is not permission to send a reminder. No due dates, payment allocation or automatic communications are inferred. Report availability and XML mapping require actual Tally testing.
+
+## Operations
+
+The connector calls fixed Ledger, Voucher and Bill XML exports. The test launcher supplies Tally__Finance, Tally__From and Tally__To. Stock sync remains independent. The finance worker uses a five-minute schedule, a 15-second poll and bounded retry intervals. Keep the API on loopback. Admin reads /api/tally/pilot/finance, requests a refresh at /api/tally/pilot/finance/request or previews files at /api/tally/pilot/finance/preview. The worker uses its dedicated key for /api/tally/finance and /api/tally/finance/poll.
+
+The SQL Server TallyEntries table stores one current FinanceBook per ERP company and period, with run history and pending requests. No schema change beyond the Phase 4 pilot migration. This is a full snapshot for small sample companies. Compare previous ledger and voucher IDs and AlterIDs before replacement. A rejected snapshot leaves the previous book available with a warning. Resolve source discrepancies manually. Failed bill reads leave bill status unavailable. Stop the launcher to halt sync. Retain LocalDB for comparison. Never check private XML, JSON or connection keys into Git.

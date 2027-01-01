@@ -5,6 +5,9 @@ using MySuccess.Domain.Finance;
 
 namespace MySuccess.Api;
 
+public record PilotFiles(string Summary, string Ledgers, string Vouchers);
+public record PilotSummary(string Company, DateOnly From, DateOnly To, int LedgerCount, int VoucherCount);
+
 public static partial class TallyPilotRoutes
 {
     private static void MapFinance(IEndpointRouteBuilder app, RouteGroupBuilder admin)
@@ -84,6 +87,34 @@ public static partial class TallyPilotRoutes
                 saved.Payload = JsonSerializer.Serialize(book);
                 return Log($"OK · {book.Ledgers.Length} ledgers · {book.Vouchers.Length} vouchers · Bills {report.BillStatus}", true);
             });
+        });
+
+        // Preview is stateless and available only in the loopback Windows kit.
+        admin.MapPost("/finance/preview", (ClaimsPrincipal user, IConfiguration config, HttpContext context, PilotFiles input) =>
+        {
+            context.Response.Headers.CacheControl = "private, no-store";
+            if (!Enabled(config,user.CompanyId()) || !config.GetValue<bool>("Tally:LocalPreview") ||
+                context.Connection.RemoteIpAddress is not { } ip || !System.Net.IPAddress.IsLoopback(ip))
+                return Results.Forbid();
+            try
+            {
+                if (input.Summary == null || input.Ledgers == null || input.Vouchers == null) return Results.BadRequest();
+                var options = JsonSerializerOptions.Web;
+                var header = JsonSerializer.Deserialize<PilotSummary>(input.Summary,options);
+                if (header == null || header.Company != config["Tally:Company"] ||
+                    $"{header.From:yyyy-MM-dd}_{header.To:yyyy-MM-dd}" != Period(config))
+                    return Results.BadRequest(new { error = "The export company or dates differ from the local pilot." });
+                var ledgers = JsonSerializer.Deserialize<Ledger[]>(input.Ledgers,options);
+                var vouchers = JsonSerializer.Deserialize<Voucher[]>(input.Vouchers,options);
+                if (ledgers == null || vouchers == null || header.LedgerCount != ledgers.Length || header.VoucherCount != vouchers.Length)
+                    return Results.BadRequest(new { error = "Export counts differ from the summary." });
+                var report = Reconcile.Check(new(header.Company,header.From,header.To,ledgers,vouchers,null));
+                return Results.Ok(new { header.Company, header.From, header.To, report, preview = true,
+                    totals = report.Transactions.Where(x => x.Status == "Balanced").GroupBy(x => x.Voucher.VoucherType)
+                        .Select(g => new {type=g.Key,count=g.Count(),value=g.Sum(x => x.Value)}) });
+            }
+            catch (JsonException) { return Results.BadRequest(new { error = "Select the three original JSON files from the same export." }); }
+            catch (InvalidDataException e) { return Results.BadRequest(new { error = e.Message }); }
         });
 
         admin.MapGet("/finance", async Task<IResult> (ClaimsPrincipal user, IConfiguration config, ErpDb db, HttpResponse response) =>

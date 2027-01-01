@@ -33,7 +33,7 @@ internal sealed class LocalPilot(string company, int port, string key, string se
         config.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["ConnectionStrings:Erp"] = $@"Server=(localdb)\MSSQLLocalDB;Database=MySuccessPilot_{suffix};Integrated Security=True;TrustServerCertificate=True",
-            ["Tally:Finance"] = "true", ["Tally:From"] = $"{year}-04-01", ["Tally:To"] = $"{year+1}-03-31",
+            ["Tally:LocalPreview"] = "true", ["Tally:Finance"] = "true", ["Tally:From"] = $"{year}-04-01", ["Tally:To"] = $"{year+1}-03-31",
             ["Database:MigrateOnStartup"] = "true",
             ["CompanyId"] = "00000000-0000-0000-0000-000000000004",
             ["AllowedHosts"] = "127.0.0.1",

@@ -7,7 +7,14 @@ using Microsoft.Extensions.Logging;
 using MySuccess.Domain;
 
 var builder = Host.CreateApplicationBuilder(args);
-if (args.Contains("--azure-test=true"))
+if (args.Contains("--check-masters=true"))
+{
+    builder.Configuration["Tally:Enabled"] = "true";
+    builder.Configuration["Tally:Preview"] = "true";
+    builder.Configuration["Tally:Company"] = "Bhrama Enterprises";
+    builder.Configuration["Tally:Url"] = "http://127.0.0.1:9000";
+}
+else if (args.Contains("--azure-test=true"))
 {
     try { await AzureTest.Configure(builder.Configuration); }
     catch (Exception e)
@@ -63,6 +70,34 @@ sealed class MasterSync(IConfiguration config, ILogger<MasterSync> log, IHostApp
                 DateOnly.FromDateTime(DateTime.UtcNow.AddMinutes(330)));
         }
 
+        async Task<TallyRow[]?> CheckExport(bool customers)
+        {
+            var label = customers ? "Customers" : "Stock";
+            try
+            {
+                var rows = await Export(customers);
+                log.LogInformation("Master check {Label}: {Count} rows OK", label, rows.Length);
+                return rows;
+            }
+            catch (Exception ex) when (!stop.IsCancellationRequested)
+            {
+                var reason = ex.Data["MasterCheck"] as string ?? (ex is System.Xml.XmlException xml
+                    ? $"XML error line {xml.LineNumber}, column {xml.LinePosition}" : ex.GetType().Name);
+                log.LogWarning("Master check {Label}: {Reason}", label, reason);
+                if (preview) return null;
+                throw;
+            }
+        }
+        if (preview)
+        {
+            var products = await CheckExport(false);
+            var buyers = await CheckExport(true);
+            log.LogInformation("Preview completed locally. Nothing uploaded.");
+            Environment.ExitCode = products == null || buyers == null ? 1 : 0;
+            lifetime.StopApplication();
+            return;
+        }
+
         var interval = TimeSpan.FromMinutes(Math.Clamp(config.GetValue("Tally:Minutes", 15), 1, 1440));
         var next = DateTimeOffset.MinValue;
         var failures = 0;
@@ -77,8 +112,8 @@ sealed class MasterSync(IConfiguration config, ILogger<MasterSync> log, IHostApp
                 TallyAttempt attempt;
                 try
                 {
-                    var items = await Export(false);
-                    var customers = await Export(true);
+                    var items = (await CheckExport(false))!;
+                    var customers = (await CheckExport(true))!;
                     attempt = new(company, run, new(company, started, items, customers), null);
                     log.LogInformation("Read {Products} products and {Customers} customers.", items.Length, customers.Length);
                 }
@@ -86,13 +121,6 @@ sealed class MasterSync(IConfiguration config, ILogger<MasterSync> log, IHostApp
                 {
                     attempt = new(company, run, null, ex is HttpRequestException or TaskCanceledException ? "Offline" : "Invalid");
                     log.LogWarning("Tally read failed ({Reason}). Keeping previous data.", attempt.Failure);
-                }
-                if (preview)
-                {
-                    log.LogInformation("Preview completed locally. Nothing uploaded.");
-                    Environment.ExitCode = attempt.Batch == null ? 1 : 0;
-                    lifetime.StopApplication();
-                    return;
                 }
                 for (var retry = 0; ; retry++)
                 {

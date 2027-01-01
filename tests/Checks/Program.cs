@@ -63,3 +63,15 @@ var buyers = TallyXml.ReadMasters("<ENVELOPE><COLLECTION><LEDGER><GUID>c1</GUID>
 Check(buyers.Single().Address == "Town", "Customer ledger");
 Check(!TallyXml.ValidRows([item,item],false,asOf),"Duplicate products");
 Check(TallyXml.MasterRequest("A & B",true).Contains("A &amp; B"),"Escape company");
+
+Check(TallyXml.ReadMasters(export.Replace("600 Nos", "600.0000 Nos").Replace("10/Nos","10/nos"), false, asOf)
+    .Single().Quantity == 600, "Padded decimals and rate unit case");
+foreach (var value in new[] { "", "600.0001 Nos", "600 kg" })
+{
+    try { TallyXml.ReadMasters(export.Replace("600 Nos", value), false, asOf); throw new Exception("Invalid quantity accepted"); }
+    catch (InvalidDataException ex)
+    {
+        Check(ex.Data["MasterCheck"] is string msg && msg.StartsWith("row 1: CLOSINGBALANCE") &&
+              !msg.Contains("Test bolt") && !msg.Contains("600"), "Safe stock diagnostic");
+    }
+}

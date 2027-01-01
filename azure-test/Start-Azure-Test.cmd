@@ -1,4 +1,9 @@
 @echo off
+if not exist "%~dp0TallyConnector.exe" (
+  echo Extract the entire ZIP before starting the connector.
+  pause
+  exit /b 1
+)
 cd /d "%~dp0"
-TallyConnector.exe --azure-test=true
+"%~dp0TallyConnector.exe" --azure-test=true
 pause

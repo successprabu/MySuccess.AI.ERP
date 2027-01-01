@@ -32,14 +32,23 @@ public static partial class TallyXml
                 new XElement("TDL", new XElement("TDLMESSAGE", collection))))).ToString(SaveOptions.DisableFormatting);
     }
 
-    private static decimal Balance(string? value, string unit)
+    private static decimal Balance(string? value, string unit, int row, string field)
     {
-        var m = Regex.Match(value?.Trim() ?? "", @"^(-?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,2}(?:,[0-9]{2})+,[0-9]{3})(?:\.[0-9]{1,3})?)(?:\s+(.+))?$",
+        if (string.IsNullOrWhiteSpace(value)) throw Problem(row, field + " missing");
+        var m = Regex.Match(value?.Trim() ?? "", @"^(-?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,2}(?:,[0-9]{2})+,[0-9]{3})(?:\.[0-9]{1,3}0*)?)(?:\s+(.+))?$",
             RegexOptions.None, TimeSpan.FromMilliseconds(250));
         if (!m.Success || (m.Groups[2].Success && !unit.Equals(m.Groups[2].Value, StringComparison.OrdinalIgnoreCase))
             || !decimal.TryParse(m.Groups[1].Value, NumberStyles.Number, CultureInfo.InvariantCulture, out var quantity))
-            throw new InvalidDataException("Invalid quantity or unit");
+            throw Problem(row, field + " format or unit mismatch");
         return quantity;
+    }
+
+    // Only fixed descriptions and ordinals may cross the log boundary.
+    static InvalidDataException Problem(int row, string reason)
+    {
+        var error = new InvalidDataException(reason);
+        error.Data["MasterCheck"] = row == 0 ? reason : $"row {row}: {reason}";
+        return error;
     }
 
     public static TallyRow[] ReadMasters(string xml, bool customers, DateOnly today)
@@ -52,12 +61,13 @@ public static partial class TallyXml
         var doc = XDocument.Load(reader);
         if (doc.Root?.Name != "ENVELOPE" || doc.Descendants("LINEERROR").Any() ||
             doc.Descendants("STATUS").Any(x => x.Value.Trim() == "0") || !doc.Descendants("COLLECTION").Any())
-            throw new InvalidDataException("Export failed");
+            throw Problem(0, "Tally export failed or missing collection");
         var rows = new List<TallyRow>();
         foreach (var node in doc.Descendants(customers ? "LEDGER" : "STOCKITEM"))
         {
+            int row = rows.Count + 1;
             string? Get(string name) => node.Element(name)?.Value.Trim();
-            var key = Get("GUID") ?? throw new InvalidDataException("Missing GUID");
+            var key = Get("GUID") ?? throw Problem(row, "Missing GUID");
             var name = node.Attribute("NAME")?.Value.Trim() ?? Get("NAME") ?? "";
             var group = Get("PARENT") ?? "";
             if (customers)
@@ -66,56 +76,70 @@ public static partial class TallyXml
                     Gstin: Get("PARTYGSTIN"), Address: string.Join(", ", node.Descendants("ADDRESS").Select(x => x.Value.Trim()))));
                 continue;
             }
-            var unit = Get("BASEUNITS") ?? throw new InvalidDataException("Missing unit");
-            var qty = Balance(Get("CLOSINGBALANCE"), unit);
+            var unit = Get("BASEUNITS") ?? throw Problem(row, "Missing unit");
+            var qty = Balance(Get("CLOSINGBALANCE"), unit, row, "CLOSINGBALANCE");
             // A standard selling rate is a candidate only. Never substitute cost or a future price.
             var prices = new List<(DateOnly Date, decimal Amount)>();
             foreach (var p in node.Elements("STANDARDPRICELIST.LIST"))
             {
-                if (!DateOnly.TryParseExact(p.Element("DATE")?.Value, "yyyyMMdd", CultureInfo.InvariantCulture,
-                    DateTimeStyles.None, out var date)) throw new InvalidDataException("Unverified price date");
+                if (!DateOnly.TryParseExact(p.Element("DATE")?.Value.Trim(), "yyyyMMdd", CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var date)) throw Problem(row, "Unverified price date");
                 if (date > today) continue;
                 var parts = (p.Element("RATE")?.Value ?? "").Split('/', StringSplitOptions.TrimEntries);
-                if (parts.Length > 2 || (parts.Length == 2 && parts[1] != unit) ||
+                if (parts.Length > 2 || (parts.Length == 2 && !string.Equals(parts[1], unit, StringComparison.OrdinalIgnoreCase)) ||
                     !decimal.TryParse(parts[0], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var rate))
-                    throw new InvalidDataException("Unverified price");
+                    throw Problem(row, "Unverified price");
                 prices.Add((date, rate));
             }
             var last = prices.OrderByDescending(x => x.Date).FirstOrDefault();
-            if (prices.Count(x => x.Date == last.Date) > 1) throw new InvalidDataException("Ambiguous price");
+            if (prices.Count(x => x.Date == last.Date) > 1) throw Problem(row, "Ambiguous price");
             var locations = node.Elements("GODOWNDETAILS.LIST").Select(x => new LocationStock(
-                x.Element("GODOWNNAME")?.Value.Trim() ?? "", Balance(x.Element("CLOSINGBALANCE")?.Value, unit))).ToArray();
+                x.Element("GODOWNNAME")?.Value.Trim() ?? "", Balance(x.Element("CLOSINGBALANCE")?.Value, unit, row, "Godown CLOSINGBALANCE"))).ToArray();
             rows.Add(new(key, name, group, unit, qty, Rate: prices.Count == 0 ? null : last.Amount,
                 From: prices.Count == 0 ? null : last.Date, Locations: locations));
         }
-        if (!ValidRows(rows.ToArray(), customers, today)) throw new InvalidDataException("Invalid or duplicate records");
+        if (Validate(rows.ToArray(), customers, today) is { } issue) throw issue;
         return rows.ToArray();
     }
 
-    public static bool ValidRows(TallyRow[]? rows, bool customers, DateOnly today)
+    public static bool ValidRows(TallyRow[]? rows, bool customers, DateOnly today) =>
+        Validate(rows, customers, today) == null;
+
+    static InvalidDataException? Validate(TallyRow[]? rows, bool customers, DateOnly today)
     {
         static bool Text(string? s, int max) => !string.IsNullOrWhiteSpace(s) && s.Length <= max && s.Trim() == s;
         static bool Qty(decimal? q) => q is > -1_000_000_000_000m and < 1_000_000_000_000m && decimal.Round(q.Value, 3) == q;
-        if (rows == null || rows.Length > 20000 || (!customers && rows.Length == 0)) return false;
+        if (rows == null || rows.Length > 20000) return Problem(0, "Missing collection or over 20000 rows");
+        if (!customers && rows.Length == 0) return Problem(0, "No STOCKITEM rows");
         var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int row = 0;
         foreach (var r in rows)
         {
-            if (r == null || !Text(r.Key, 100) || !Text(r.Name, 200) || !keys.Add(r.Key) || !names.Add(r.Name)
-                || r.Group == null || r.Group.Length > 200 || r.Address?.Length > 1500 || r.Phone?.Length > 30 ||
-                r.Gstin?.Length > 15 || r.Email?.Length > 200) return false;
+            row++;
+            if (r == null || !Text(r.Key, 100)) return Problem(row, "Invalid GUID");
+            if (!Text(r.Name, 200)) return Problem(row, "Invalid name");
+            if (!keys.Add(r.Key)) return Problem(row, "Duplicate GUID");
+            if (!names.Add(r.Name)) return Problem(row, "Duplicate name");
+            if (r.Group == null || r.Group.Length > 200) return Problem(row, "Invalid group");
+            if (r.Address?.Length > 1500) return Problem(row, "Address too long");
+            if (r.Phone?.Length > 30) return Problem(row, "Phone too long");
+            if (r.Gstin?.Length > 15) return Problem(row, "GSTIN too long");
+            if (r.Email?.Length > 200) return Problem(row, "Email too long");
             if (customers)
             {
-                if (r.Unit != null || r.Quantity != null || r.Rate != null || r.From != null || r.Locations != null) return false;
+                if (r.Unit != null || r.Quantity != null || r.Rate != null || r.From != null || r.Locations != null) return Problem(row, "Unexpected customer fields");
                 continue;
             }
-            if (!Text(r.Unit, 20) || !Qty(r.Quantity) || (r.Rate == null) != (r.From == null) || r.From > today ||
-                r.Rate is decimal rate && (rate <= 0 || rate > 1000000000 || decimal.Round(rate, 2) != rate)) return false;
+            if (!Text(r.Unit, 20)) return Problem(row, "Invalid base unit");
+            if (!Qty(r.Quantity)) return Problem(row, "Quantity precision or range");
+            if ((r.Rate == null) != (r.From == null) || r.From > today ||
+                r.Rate is decimal rate && (rate <= 0 || rate > 1000000000 || decimal.Round(rate, 2) != rate)) return Problem(row, "Invalid selling rate or date");
             if (r.Locations is { Length: > 0 } loc &&
                 (loc.Length > 500 || loc.Any(x => x == null || !Text(x.Name, 200) || !Qty(x.Quantity)) ||
                  loc.Select(x => x.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != loc.Length ||
-                 loc.Sum(x => x.Quantity) != r.Quantity)) return false;
+                 loc.Sum(x => x.Quantity) != r.Quantity)) return Problem(row, "Godown names, quantities or totals invalid");
         }
-        return true;
+        return null;
     }
 }

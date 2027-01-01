@@ -17,11 +17,14 @@ public static partial class TallyXml
     public static string MasterRequest(string company, bool customers)
     {
         var id = customers ? "MySuccessCustomers" : "MySuccessProducts";
-        var collection = new XElement("COLLECTION", new XAttribute("NAME", id),
+        // Match the finance collection protocol. Request each field explicitly.
+        string[] methods = customers
+            ? ["Name", "Parent", "GUID", "MasterID", "Email", "LedgerMobile", "LedgerPhone", "PartyGSTIN", "Address"]
+            : ["Name", "Parent", "GUID", "MasterID", "BaseUnits", "ClosingBalance",
+               "StandardPriceList.Date", "StandardPriceList.Rate", "GodownDetails.GodownName", "GodownDetails.ClosingBalance"];
+        var collection = new XElement("COLLECTION", new XAttribute("NAME", id), new XAttribute("ISMODIFY", "No"),
             new XElement("TYPE", customers ? "Ledger" : "StockItem"),
-            new XElement("FETCH", customers
-                ? "GUID,Name,Parent,Email,LedgerMobile,LedgerPhone,PartyGSTIN,Address"
-                : "GUID,Name,Parent,BaseUnits,ClosingBalance,StandardPriceList.*,GodownDetails.*"));
+            methods.Select(m => new XElement("NATIVEMETHOD", m)));
         if (customers) collection.Add(new XElement("CHILDOF", "Sundry Debtors"), new XElement("BELONGSTO", "Yes"));
         return new XElement("ENVELOPE",
             new XElement("HEADER", new XElement("VERSION", 1), new XElement("TALLYREQUEST", "Export"),
@@ -60,14 +63,29 @@ public static partial class TallyXml
             new XmlReaderSettings { NameTable = names, DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 16000000 }, new XmlParserContext(names, manager, null, XmlSpace.None));
         var doc = XDocument.Load(reader);
         if (doc.Root?.Name != "ENVELOPE" || doc.Descendants("LINEERROR").Any() ||
-            doc.Descendants("STATUS").Any(x => x.Value.Trim() == "0") || !doc.Descendants("COLLECTION").Any())
+            doc.Descendants("STATUS").Any(x => x.Value.Trim() == "0"))
             throw Problem(0, "Tally export failed or missing collection");
+        // CMPINFO may contain LEDGER and STOCKITEM counters. They are not master records.
+        var container = doc.Root.Element("BODY")?.Element("DATA") ?? doc.Root;
+        var collections = container.Elements("COLLECTION").Take(2).ToArray();
+        if (collections.Length != 1) throw Problem(0, "Expected one master collection");
+        var collection = collections[0];
+        var tag = customers ? "LEDGER" : "STOCKITEM";
+        if (!collection.Elements(tag).Any() && collection.HasElements)
+            throw Problem(0, "Unexpected master collection format");
         var rows = new List<TallyRow>();
-        foreach (var node in doc.Descendants(customers ? "LEDGER" : "STOCKITEM"))
+        foreach (var node in collection.Elements(tag))
         {
             int row = rows.Count + 1;
             string? Get(string name) => node.Element(name)?.Value.Trim();
-            var key = Get("GUID") ?? throw Problem(row, "Missing GUID");
+            var identifiers = node.Elements("GUID").Select(x => x.Value)
+                .Append(node.Attribute("GUID")?.Value).Select(x => x?.Trim())
+                .Where(x => !string.IsNullOrEmpty(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (identifiers.Length == 0)
+                throw Problem(row, string.IsNullOrWhiteSpace(Get("MASTERID"))
+                    ? "Missing GUID and MasterID" : "Missing GUID (MasterID present)");
+            if (identifiers.Length != 1) throw Problem(row, "Conflicting GUIDs");
+            var key = identifiers[0]!;
             var name = node.Attribute("NAME")?.Value.Trim() ?? Get("NAME") ?? "";
             var group = Get("PARENT") ?? "";
             if (customers)

@@ -75,3 +75,27 @@ foreach (var value in new[] { "", "600.0001 Nos", "600 kg" })
               !msg.Contains("Test bolt") && !msg.Contains("600"), "Safe stock diagnostic");
     }
 }
+
+foreach (var customers in new[] { true, false })
+{
+    var request = System.Xml.Linq.XDocument.Parse(TallyXml.MasterRequest("A & B", customers));
+    var methods = request.Descendants("NATIVEMETHOD").Select(x => x.Value).ToArray();
+    Check(methods.Contains("GUID") && methods.Contains("MasterID") &&
+        methods.Contains(customers ? "Email" : "ClosingBalance"), "Native master fields");
+    var row = customers ? "<LEDGER NAME='Buyer'><GUID>C1</GUID></LEDGER>"
+        : "<STOCKITEM NAME='Bolt'><GUID>P1</GUID><BASEUNITS>Nos</BASEUNITS><CLOSINGBALANCE>2 Nos</CLOSINGBALANCE></STOCKITEM>";
+    var key = customers ? "C1" : "P1";
+    var response = "<ENVELOPE><BODY><DESC><CMPINFO><LEDGER>1</LEDGER><STOCKITEM>1</STOCKITEM></CMPINFO></DESC>"
+        + "<DATA><COLLECTION>" + row + "</COLLECTION></DATA></BODY></ENVELOPE>";
+    var guid = $"<GUID>{key}</GUID>";
+    Check(TallyXml.ReadMasters(response,customers,asOf).Single().Key == key, "Ignore master counters");
+    Check(TallyXml.ReadMasters(response.Replace(guid,"").Replace(" NAME=", $" GUID='{key}' NAME="),customers,asOf)
+        .Single().Key == key, "Master GUID attribute");
+    foreach (var bad in new[] { response.Replace(guid,"<MASTERID>123</MASTERID>"),
+        response.Replace(guid,"<GUID> </GUID>"), response.Replace(" NAME=", " GUID='different' NAME=") })
+    {
+        try { TallyXml.ReadMasters(bad,customers,asOf); throw new Exception("Bad identity accepted"); }
+        catch (InvalidDataException ex) { Check(ex.Data["MasterCheck"] is string message &&
+            message.Contains("GUID"), "Reject unknown or conflicting identity"); }
+    }
+}

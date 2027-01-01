@@ -6,6 +6,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using MySuccess.Domain;
 
+Console.WriteLine("MySuccess Tally Connector | 4.3.2 | Native master fields");
 var builder = Host.CreateApplicationBuilder(args);
 if (args.Contains("--check-masters=true"))
 {

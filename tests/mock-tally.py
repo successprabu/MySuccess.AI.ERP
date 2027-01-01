@@ -8,6 +8,8 @@ class Handler(BaseHTTPRequestHandler):
         assert root.findtext('.//SVCURRENTCOMPANY') == 'Fictional Pilot'
         kind = root.findtext('.//COLLECTION/TYPE')
         assert kind in ('StockItem', 'Ledger', 'Voucher', 'Bill')
+        if root.findtext('HEADER/ID') in ('MySuccessProducts', 'MySuccessCustomers'):
+            assert 'GUID' in [m.text for m in root.findall('.//COLLECTION/NATIVEMETHOD')]
         row = ('<STOCKITEM NAME="Bolt"><GUID>P1</GUID><BASEUNITS>Nos</BASEUNITS>'
                '<CLOSINGBALANCE>600 Nos</CLOSINGBALANCE></STOCKITEM>' if kind == 'StockItem'
                else '<LEDGER NAME="Buyer"><GUID>C1</GUID><PARENT>Sundry Debtors</PARENT></LEDGER>')
@@ -20,7 +22,7 @@ class Handler(BaseHTTPRequestHandler):
                    '<ALLLEDGERENTRIES.LIST><LEDGERNAME>Sales</LEDGERNAME><AMOUNT>50</AMOUNT></ALLLEDGERENTRIES.LIST></VOUCHER>')
         if kind == 'Bill':
             row = '<BILL><NAME>INV1</NAME><LEDGERNAME>Buyer</LEDGERNAME><BILLDATE>20250401</BILLDATE><CLOSINGBALANCE>-50</CLOSINGBALANCE></BILL>'
-        body = ('<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DATA><COLLECTION>' +
+        body = ('<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DESC><CMPINFO><LEDGER>3</LEDGER><STOCKITEM>1</STOCKITEM></CMPINFO></DESC><DATA><COLLECTION>' +
                 row + '</COLLECTION></DATA></BODY></ENVELOPE>').encode()
         self.send_response(200)
         self.send_header('Content-Type','text/xml')

@@ -1,3 +1,5 @@
+Version 4.3.2 - Extract all files to a fresh folder. Start with Check-Masters.cmd on port 9000. Only start Azure sync after checking both master counts against Tally.
+
 MySuccess ERP | Windows x64 | Azure SQL test
 Use only the fictional company Bhrama Enterprises (1 Apr 2025 to 31 Mar 2026).
 No LocalDB, SQL password, .NET installation or inbound internet port is required.

@@ -16,6 +16,7 @@ public record EnquiryLineRequest(int ProductId, [Range(0.001, 1_000_000_000)] de
 public record EnquiryRequest(int CustomerId, [Required, StringLength(64)] string Source, [StringLength(200)] string? EventId,
     DateOnly? RequiredBy, [StringLength(2000)] string? Notes, [Required, MinLength(1), MaxLength(100)] EnquiryLineRequest[] Lines);
 public record StatusRequest(EnquiryStatus Status);
+public record PreviewLines([Required, StringLength(12000)] string Text);
 public record StockRequest([Required, MinLength(1), MaxLength(20000)] StockItem[] Items);
 
 public static class Endpoints
@@ -77,6 +78,38 @@ public static class Endpoints
             return db.Enquiries.Where(x => x.CompanyId == company)
                 .OrderByDescending(x => x.Id).Take(200).Select(Summary).ToListAsync();
         });
+        // A read-only, strict import for item lists copied from email or chat.
+        // Never use a sender, price, recipient or company supplied by the message.
+        api.MapPost("/enquiries/preview/v1", async Task<IResult> (PreviewLines input, ClaimsPrincipal user, ErpDb db) =>
+        {
+            var company = user.CompanyId();
+            var lines = input.Text.Split('\n',StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            if (lines.Length is < 1 or > 100) return Results.BadRequest(new { error = "Use 1 to 100 item lines." });
+            var parsed = new List<(string Sku,decimal Quantity,string Unit)>();
+            foreach (var line in lines)
+            {
+                var cells = line.Split('|',StringSplitOptions.TrimEntries);
+                if (cells.Length != 3 || cells[0].Length is < 1 or > 64 || cells[2].Length is < 1 or > 20 ||
+                    !decimal.TryParse(cells[1],System.Globalization.NumberStyles.AllowDecimalPoint,
+                        System.Globalization.CultureInfo.InvariantCulture,out var qty) ||
+                    qty is < 0.001m or > 1000000000m || decimal.Round(qty,3) != qty ||
+                    parsed.Any(x => x.Sku.Equals(cells[0],StringComparison.OrdinalIgnoreCase)))
+                    return Results.BadRequest(new { error = $"Check item {parsed.Count+1}. Use one line per SKU with quantity and unit." });
+                parsed.Add((cells[0],qty,cells[2]));
+            }
+            var skus = parsed.Select(x => x.Sku).ToArray();
+            var matches = await db.Products.AsNoTracking().Where(x => x.CompanyId == company && x.IsActive && skus.Contains(x.Sku))
+                .Select(x => new { x.Id,x.Sku,x.Unit }).ToListAsync();
+            var suggestions = new List<EnquiryLineRequest>();
+            foreach (var line in parsed)
+            {
+                var found = matches.Where(x => line.Sku.Equals(x.Sku,StringComparison.OrdinalIgnoreCase)
+                    && line.Unit.Equals(x.Unit,StringComparison.OrdinalIgnoreCase)).ToArray();
+                if (found.Length != 1) return Results.Conflict(new { error = $"Check SKU and unit on item {suggestions.Count+1}." });
+                suggestions.Add(new(found[0].Id,line.Quantity));
+            }
+            return Results.Ok(new { needsReview = true, lines = suggestions });
+        }).RequireAuthorization(p => p.RequireRole(Roles.Admin, Roles.Sales));
         api.MapPost("/enquiries", async (EnquiryRequest input, ClaimsPrincipal user, ErpDb db) =>
         {
             var company = user.CompanyId();

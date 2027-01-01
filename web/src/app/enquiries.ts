@@ -11,6 +11,7 @@ export interface Enquiry {
   receivedAtUtc: string;
   lines: {sku: string; quantity: number; unit: string}[];
 }
+interface Suggestion {productId:number; quantity:number}
 interface Option { id: number; name: string; sku?: string; isActive: boolean; }
 
 @Component({
@@ -30,13 +31,23 @@ interface Option { id: number; name: string; sku?: string; isActive: boolean; }
           <label>Required by<input name="requiredBy" type="date"></label>
           <label>Notes<input name="notes" maxlength="2000"></label>
         </div>
+        <details>
+          <summary>Import item lines from email or WhatsApp</summary>
+          <p>Paste one SKU | quantity | unit per line. Choose the customer yourself. Preview replaces the editable lines below after confirmation.</p>
+          <label>Items<textarea #paste maxlength="12000" rows="4" placeholder="M10 | 100 | Nos"></textarea></label>
+          <button type="button" class="secondary" [disabled]="busy()" (click)="preview(paste.value)">Preview items</button>
+        </details>
+        @if(imported()){
+          <p role="status">Review all {{lines().length}} lines and the selected customer before saving.</p>
+          <label>Source message reference<input name="eventId" maxlength="200" required pattern=".*[^ ].*"></label>
+        }
         @for(line of lines(); track line){
           <div class="row">
             <label>Product<select [name]="'product' + line" required>
               <option value="">Select</option>
-              @for(p of products(); track p.id){<option [value]="p.id">{{p.sku}} - {{p.name}}</option>}
+              @for(p of products(); track p.id){<option [value]="p.id" [selected]="initial.get(line)?.productId===p.id">{{p.sku}} - {{p.name}}</option>}
             </select></label>
-            <label>Quantity<input [name]="'quantity' + line" type="number" min="0.001" step="any" required></label>
+            <label>Quantity<input [name]="'quantity' + line" type="number" min="0.001" step="any" [value]="initial.get(line)?.quantity ?? ''" required></label>
             @if(lines().length > 1){<button type="button" class="secondary" (click)="remove(line)">Remove</button>}
           </div>
         }
@@ -78,6 +89,18 @@ export class Enquiries implements OnInit {
   products = signal<Option[]>([]);
   lines = signal([0]);
   next = 1;
+  imported = signal(false);
+  initial = new Map<number,Suggestion>();
+  preview(text:string) {
+    return this.run(async () => {
+      const data = await api<{lines:Suggestion[]}>('/api/enquiries/preview/v1','POST',{text});
+      if(data.lines.some(x=>!this.products().some(p=>p.id===x.productId))) throw Error('Product unavailable in this list. Refresh and review.');
+      if(!window.confirm('Replace the current item lines with '+data.lines.length+' suggestions?')) return;
+      this.initial.clear();
+      this.lines.set(data.lines.map(x=>{const id=this.next++; this.initial.set(id,x); return id;}));
+      this.imported.set(true);
+    });
+  }
   error = signal('');
   busy = signal(false);
   canWrite = computed(() => this.roles().some(r => r === 'Admin' || r === 'Sales'));
@@ -102,11 +125,14 @@ export class Enquiries implements OnInit {
       await api('/api/enquiries', 'POST', {
         customerId: Number(data.get('customerId')),
         source: data.get('source'),
+        eventId: String(data.get('eventId') ?? '').trim() || null,
         requiredBy: data.get('requiredBy') || null,
         notes: data.get('notes') || null,
         lines: this.lines().map(i => ({productId: Number(data.get('product' + i)), quantity: Number(data.get('quantity' + i))}))
       });
       form.reset();
+      this.initial.clear();
+      this.imported.set(false);
       this.lines.set([this.next++]);
       await this.load();
     });

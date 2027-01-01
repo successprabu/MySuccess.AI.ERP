@@ -73,6 +73,11 @@ jobs:
           test -s cloud-kit/Check-ERP.cmd && test -s cloud-kit/Start-Azure-Test.cmd && test -s cloud-kit/Check-Masters.cmd && test -s cloud-kit/TallyConnector.exe
       - uses: actions/upload-artifact@v4
         with:
+          name: MySuccess-Tally-Login
+          path: azure-test/Tally-Login.cmd
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
           name: MySuccess-Tally-Azure-Test-4.5.0-win-x64
           path: cloud-kit/
           retention-days: 30
@@ -105,4 +110,6 @@ jobs:
 
       - name: Verify service lifecycle under LocalService
         shell: pwsh
-        run: ./tests/service.ps1
+        run: |
+          ./tests/service.ps1
+          ./tests/login.ps1

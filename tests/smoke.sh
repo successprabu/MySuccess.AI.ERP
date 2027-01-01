@@ -59,6 +59,13 @@ if [[ "${Tally__CloudTest:-}" == true ]]; then
   check_key "$old_key" 401
   check_key "$CONNECTOR_KEY" 200
 fi
+preview_path=/api/enquiries/preview/v1
+preview_body='{"text":"M10 | 12 | Nos"}'
+expect 403 POST "$preview_path" "$preview_body" "$VIEWER"
+expect 200 POST "$preview_path" "$preview_body" "$ADMIN"
+jq -e '.needsReview and .lines[0].quantity==12' /tmp/body
+expect 409 POST "$preview_path" '{"text":"M10 | 1 | kg"}' "$ADMIN"
+expect 400 POST "$preview_path" '{"text":"M10 | 12 | Nos\nM10 | 4 | Nos"}' "$ADMIN"
 expect 401 POST /api/tally/stock '{"items":[{"name":"M10","unit":"Nos","quantity":600}]}'
 sync_batch() {
   local status
@@ -66,7 +73,15 @@ sync_batch() {
   [[ "$status" == "$1" ]] || { echo "FAIL sync $status"; cat /tmp/body; exit 1; }
   echo "PASS sync $1"
 }
-batch=$(jq -nc --arg run "$(cat /proc/sys/kernel/random/uuid)" --arg at "$(date -u +%FT%T.%3NZ)" '{company:"Pilot",run:$run,batch:{company:"Pilot",captured:$at,products:[{key:"b1",name:"Test bolt",group:"Parts",unit:"Nos",quantity:600,rate:12,from:"2026-01-01"}],customers:[{key:"c1",name:"Test buyer",group:"Sundry Debtors",email:"buyer@example.com"}]}}')
+fixture_time=$(date +%s)
+fixture_clock=$(mktemp)
+echo $((fixture_time-100)) > "$fixture_clock"
+next_stamp() {
+  local tick=$(( $(cat "$fixture_clock")+1 ))
+  echo "$tick" > "$fixture_clock"
+  date -u -d "@$tick" +%FT%TZ
+}
+batch=$(jq -nc --arg run "$(cat /proc/sys/kernel/random/uuid)" --arg at "$(next_stamp)" '{company:"Pilot",run:$run,batch:{company:"Pilot",captured:$at,products:[{key:"b1",name:"Test bolt",group:"Parts",unit:"Nos",quantity:600,rate:12,from:"2026-01-01"}],customers:[{key:"c1",name:"Test buyer",group:"Sundry Debtors",email:"buyer@example.com"}]}}')
 expect 403 GET /api/tally/pilot/status "" "$VIEWER"
 expect 204 POST /api/tally/pilot/request "" "$ADMIN"
 expect 401 POST /api/tally/sync "$batch"
@@ -89,7 +104,7 @@ jq -e '[.[]|select(.sku=="M10" and .price==10)]|length==1' /tmp/body
 expect 200 GET /api/customers "" "$ADMIN"
 jq -e '[.[]|select(.name=="Test buyer")]|length==1' /tmp/body
 resync() {
- jq -c --arg run "$(cat /proc/sys/kernel/random/uuid)" --arg at "$(date -u +%FT%T.%3NZ)" '.run=$run|.batch.captured=$at' <<<"$batch" | jq -c "$1"
+ jq -c --arg run "$(cat /proc/sys/kernel/random/uuid)" --arg at "$(next_stamp)" '.run=$run|.batch.captured=$at' <<<"$batch" | jq -c "$1"
 }
 sync_batch 409 "$(resync '.batch.customers=[]')"
 sync_batch 409 "$(resync '.batch.products[0].quantity=null')"
@@ -193,6 +208,7 @@ if [[ "${Tally__CloudTest:-}" == true ]]; then
   scoped "$OTHER" 00000000-0000-0000-0000-000000000001 /api/users 403
   scoped "$ADMIN" 22222222-2222-2222-2222-222222222222 /api/tally/pilot/finance 403
   echo 'PASS company switch and cross-client denials'
+  expect 409 POST "$preview_path" "$preview_body" "$OTHER"
   expect 404 GET "/api/quotations/readiness/$ID" "" "$OTHER"
   expect 404 GET "/api/quotations/$Q/pdf" "" "$OTHER"
   expect 404 POST "/api/tally/pilot/$row/accept" "$data" "$OTHER"

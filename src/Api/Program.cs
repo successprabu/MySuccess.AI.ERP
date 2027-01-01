@@ -153,19 +153,7 @@ if (hasDatabase)
     {
         using var scope = app.Services.CreateScope();
         // Schema changes on a live database must be switched on deliberately.
-        // The operator authorized only this additive migration on the ERP test database.
-        if (azureTest)
-        {
-            var db = scope.ServiceProvider.GetRequiredService<ErpDb>();
-            var target = db.Database.GetDbConnection();
-            const string migration = "20261231160000_TallyPilot";
-            if (target.Database.Equals("ERP", StringComparison.OrdinalIgnoreCase) &&
-                target.DataSource.Split(',')[0].Replace("tcp:", "", StringComparison.OrdinalIgnoreCase)
-                    .Equals("mysucccess2026.database.windows.net", StringComparison.OrdinalIgnoreCase) &&
-                (await db.Database.GetPendingMigrationsAsync()).SequenceEqual([migration]))
-                await db.Database.MigrateAsync(migration);
-        }
-        else if (config.GetValue<bool>("Database:MigrateOnStartup"))
+        if (!azureTest && config.GetValue<bool>("Database:MigrateOnStartup"))
             await scope.ServiceProvider.GetRequiredService<ErpDb>().Database.MigrateAsync();
         await Auth.Seed(scope.ServiceProvider, config);
     }

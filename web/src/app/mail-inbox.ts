@@ -22,6 +22,7 @@ interface Inbox {
     summary{cursor:pointer;font-weight:600;line-height:1.9}
     textarea,pre{width:100%;box-sizing:border-box;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere}
     pre{background:#f3f7fa;max-height:220px;overflow:auto}
+    .review-error{margin:8px 0;padding:10px;background:#fff3e8;border-left:4px solid currentColor}
     form{margin-top:12px}small{display:block;margin:8px 0}
   `],
   template:`
@@ -83,7 +84,14 @@ interface Inbox {
                   <label>Verified items · SKU | quantity | unit<textarea #items required rows="3" [value]="suggestions(r)"></textarea></label>
                   <label>Requested date, if confirmed<input #date type="date" [value]="r.message.extraction?.requiredBy || ''"></label>
                   <label><input type="checkbox" required> I verified the sender, complete request, units and quantities.</label>
-                  <button [disabled]="busy()">Check and prepare draft</button>
+                  <button type="submit" [disabled]="busy()">
+                    {{checking()===r.id ? 'Checking request…' : 'Check and prepare draft'}}
+                  </button>
+                  @if(reviewError(); as issue){
+                    @if(issue.id===r.id){
+                      <p class="review-error" role="alert">{{issue.message}}</p>
+                    }
+                  }
                 </form>
               }
               <button class="secondary" [disabled]="busy()" (click)="dismiss(r)">Dismiss</button>
@@ -104,6 +112,8 @@ export class MailInbox implements OnInit, OnDestroy {
   box=signal<Inbox|null>(null);
   busy=signal(false);
   error=signal('');
+  checking=signal<number|null>(null);
+  reviewError=signal<{id:number;message:string}|null>(null);
   secret=signal('');
   before=0;
   expiry?:number;
@@ -112,15 +122,23 @@ export class MailInbox implements OnInit, OnDestroy {
   ngOnInit(){this.refresh();}
   ngOnDestroy(){window.clearTimeout(this.expiry);this.secret.set('');}
   refresh(before=0){return this.run(undefined,before);}
-  async run(action?:()=>Promise<void>,before=0){
+  async run(action?:()=>Promise<void>,before=0,reviewId:number|null=null){
     if(this.busy()) return;
     this.busy.set(true); this.error.set('');
+    this.checking.set(reviewId);
+    this.reviewError.set(null);
+    let saved=false;
     try{
-      if(action){await action(); this.changed.emit();}
+      if(action){await action(); saved=true; this.changed.emit();}
       this.box.set(await api<Inbox>(this.root+'/inbox'+(before?'?before='+before:'')));
       this.before=before;
-    }catch(e){this.error.set((e as Error).message);}
-    finally{this.busy.set(false);}
+    }catch(e){
+      const reason=(e as Error).message;
+      if(reviewId===null) this.error.set(reason);
+      else this.reviewError.set({id:reviewId,message:saved
+        ? 'Review saved. Refresh the inbox to see the result. '+reason
+        : 'Draft check failed. '+reason});
+    }finally{this.checking.set(null); this.busy.set(false);}
   }
   configure(form:HTMLFormElement){
     const f=new FormData(form);
@@ -144,7 +162,7 @@ export class MailInbox implements OnInit, OnDestroy {
   decide(r:Entry,text:string,date:string){
     const lines=text.trim().split('\n').map(s=>{const [sku,q,unit,...rest]=s.split('|').map(t=>t.trim());
       return {sku,quantity:rest.length?0:Number(q),unit,evidence:'reviewed'};});
-    this.run(()=>api<void>(this.root+'/'+r.id+'/review','POST',{dismiss:false,lines,requiredBy:date||null}));
+    this.run(()=>api<void>(this.root+'/'+r.id+'/review','POST',{dismiss:false,lines,requiredBy:date||null}),this.before,r.id);
   }
   dismiss(r:Entry){if(confirm('Close this message without drafting?')) this.run(()=>api<void>(this.root+'/'+r.id+'/review','POST',{dismiss:true}));}
 }

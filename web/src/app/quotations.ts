@@ -45,7 +45,7 @@ interface Revision {
         </label>} @else {<strong>Enquiry #{{id()}}</strong>}
         <button class="secondary" [disabled]="busy()" (click)="refresh()">Refresh</button>
       </div>
-      @if(selected(); as e){
+      @if(loaded() && selected(); as e){
         <erp-contact [party]="e.buyer"/>
         @for(l of e.lines; track $index){<div>{{l.sku}} · {{l.quantity}} {{l.unit}}</div>}
         @if(canWrite() && (e.status === 'Open' || e.status === 'Quoted')){

@@ -296,7 +296,7 @@ if [[ "${Tally__CloudTest:-}" == true ]]; then
     test "$(curl -sS -o /tmp/scope -w '%{http_code}' -H "Authorization: Bearer $1" -H "X-Erp-Company: $2" "$BASE$3")" = "$4"
   }
   scoped "$ADMIN" "$sibling" /api/general 200
-  jq -e '.terms==null' /tmp/body
+  jq -e '.terms==null' /tmp/scope
   scoped "$ADMIN" "$sibling" /api/customers 200
   jq -e 'length==0' /tmp/scope
   scoped "$ADMIN" "$sibling" "/api/quotations/$Q/pdf" 404

@@ -11,20 +11,17 @@ internal static class QuotePdf
         .Replace("₹","INR ").Replace('–','-').Replace('—','-').Replace('’',(char)39).Replace('‘',(char)39)
         .Replace('“','"').Replace('”','"').Replace('•','-').Replace('\u00a0',' ');
 
-    private static IEnumerable<string> Details(DocumentDetails? d)
+    private static IEnumerable<string> PartyLines(string label, PartyDetails p)
     {
-        if (d == null) yield break;
-        foreach (var p in new[] { d.Seller, d.Buyer })
-        {
-            yield return p.Name;
-            if (p.Gstin != null) yield return "GSTIN: " + p.Gstin;
-            if (p.Email != null) yield return "Email: " + p.Email;
-            if (p.Phone != null) yield return "Phone: " + p.Phone;
-            if (p.Address != null) yield return "Address: " + p.Address;
-        }
-        yield return d.Terms;
-        yield return d.AdditionalTerms;
+        yield return label + p.Name;
+        if (p.Gstin != null) yield return "GSTIN: " + p.Gstin;
+        if (p.Email != null) yield return "Email: " + p.Email;
+        if (p.Phone != null) yield return "Phone: " + p.Phone;
+        if (p.Address != null) yield return "Address: " + p.Address;
     }
+
+    private static IEnumerable<string> Details(DocumentDetails? d) => d == null ? Array.Empty<string>() :
+        PartyLines("", d.Seller).Concat(PartyLines("", d.Buyer)).Append(d.Terms).Append(d.AdditionalTerms);
 
     internal static bool Supported(QuoteSheet sheet) =>
         sheet.Items.SelectMany(i => new[] { i.Name, i.Sku, i.Unit }).Append(sheet.Customer).Append(sheet.Recipient ?? "")
@@ -63,11 +60,7 @@ internal static class QuotePdf
         {
             void Party(string role, PartyDetails p)
             {
-                Wrap(role + p.Name);
-                if (p.Gstin != null) Wrap("GSTIN: " + p.Gstin);
-                if (p.Email != null) Wrap("Email: " + p.Email);
-                if (p.Phone != null) Wrap("Phone: " + p.Phone);
-                if (p.Address != null) Wrap("Address: " + p.Address);
+                foreach (var line in PartyLines(role, p)) Wrap(line);
                 Wrap(new string('-', 84));
             }
             if (info.Seller != new PartyDetails("",null,null,null,null)) Party("From: ", info.Seller);

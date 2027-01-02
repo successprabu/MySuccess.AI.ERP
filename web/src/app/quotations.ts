@@ -3,7 +3,7 @@ import { api, day, inr, ist } from './api';
 import type { Enquiry } from './enquiries';
 
 interface StockWarning {sku:string; balance:number; unit:string; requested:number}
-interface Readiness {ready:boolean; reason:string|null; warnings?:StockWarning[]}
+interface Readiness {notices?:string[]; lastSyncUtc?:string|null; ready:boolean; reason:string|null; warnings?:StockWarning[]}
 
 interface Revision {
   id: number; enquiryId: number; revision: number; approved: boolean | null;
@@ -47,6 +47,14 @@ interface Revision {
         @for(l of e.lines; track $index){<div>{{l.sku}} · {{l.quantity}} {{l.unit}}</div>}
         @if(canWrite() && (e.status === 'Open' || e.status === 'Quoted')){
           @if(check(); as result){
+            @if(result.notices?.length){
+              <div class="notice" role="status">
+                <strong>{{result.ready?'You can continue with saved ERP data':'Check saved data'}}</strong>
+                @if(result.lastSyncUtc){<div>Last successful stock sync {{ist(result.lastSyncUtc)}} IST</div>}
+                @for(n of result.notices;track $index){<div>{{n}}</div>}
+                Verify prices and confirm availability before delivery.
+              </div>
+            }
             @if(result.warnings?.length){
               <div class="notice" role="status">
                 <strong>Stock shortage · Confirm availability before delivery</strong>
@@ -56,7 +64,7 @@ interface Revision {
                 You can quote now. Update stock in Tally and sync before dispatch.
               </div>
             }
-            <p role="status" [class.warn]="!result.ready">{{result.ready ? result.warnings?.length ? 'Prices checked. Stock warning applies.' : 'Stock and approved prices checked' : result.reason + ' Select Refresh to recheck.'}}</p>
+            <p role="status" [class.warn]="!result.ready">{{!result.ready ? result.reason : result.notices?.length || result.warnings?.length ? '' : 'Stock and approved prices checked'}}</p>
           }
           <details [open]="!latest() || latest()?.approved===false"><summary>{{latest()?'Change price, tax or validity':'Prepare draft'}}</summary>
           <form class="row" (submit)="$event.preventDefault(); draft(valid.value, rate.valueAsNumber)">
@@ -98,7 +106,7 @@ interface Revision {
               I acknowledge the stock shortage. This quote is subject to replenishment and does not guarantee delivery.</label>
           }
           <label class="check"><input #confirmed type="checkbox" [disabled]="!q.sheet.recipient" (change)="verified.set(confirmed.checked)">
-            I verified the recipient, rates, tax and validity for this revision.</label>
+            I verified the recipient, rates, tax and validity for this revision. @if(check()?.notices?.length){I reviewed the saved data warnings.}</label>
           <div class="row">
             <button [disabled]="busy() || !check()?.ready || !verified() || (!!check()?.warnings?.length && !acknowledged()) || !q.sheet.recipient" (click)="review(q,true)">Approve quotation</button>
             <button [disabled]="busy()" class="secondary" (click)="review(q,false)">Reject</button>

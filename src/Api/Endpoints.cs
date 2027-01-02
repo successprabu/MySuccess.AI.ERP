@@ -164,6 +164,14 @@ public static class Endpoints
             };
         });
 
+        api.MapGet("/tally/availability", async (ClaimsPrincipal user, ErpDb db, AccountingProfile config) =>
+        {
+            var company = user.CompanyId();
+            var last = await db.TallyEntries.Where(x => x.CompanyId == company && x.Kind == "MasterCursor")
+                .Select(x => (DateTime?)x.Stamp).SingleOrDefaultAsync();
+            return new { status = await TallyPilotRoutes.StockStatus(db,company,config), last };
+        });
+
         api.MapGet("/tally/stock", async Task<IResult> (ClaimsPrincipal user, ErpDb db) =>
         {
             var company = user.CompanyId();

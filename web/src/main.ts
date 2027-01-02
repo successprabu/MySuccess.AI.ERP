@@ -1,3 +1,4 @@
+import {SavedData} from './app/saved-data';
 import {ProductLinks} from './app/product-links';
 import { Component, computed, effect, signal, untracked } from '@angular/core';
 import { bootstrapApplication } from '@angular/platform-browser';
@@ -38,7 +39,7 @@ const pages: Record<string, Page> = {
 
 @Component({
   selector: 'erp-root',
-  imports: [ProductLinks,Finance, TallyPilot, Dashboard, Enquiries, Quotations, QuotePreview, Records],
+  imports: [SavedData,ProductLinks,Finance, TallyPilot, Dashboard, Enquiries, Quotations, QuotePreview, Records],
   template: `
     <header>
       <strong class="brand"><b aria-hidden="true">M</b> MySuccess <em>ERP</em></strong>
@@ -94,6 +95,9 @@ const pages: Record<string, Page> = {
         <main>
           @if(error()){<p role="alert">{{error()}}</p>}
           @if(roles().length){
+            @if(['Products','Customers','Tally stock','Enquiries','Quotations'].includes(current())){
+              <erp-saved-data />
+            }
             @switch(current()){
               @case('Dashboard'){<erp-dashboard />}
               @case('Enquiries'){<erp-enquiries [roles]="roles()" (navigate)="reviewPrices($event)" />}

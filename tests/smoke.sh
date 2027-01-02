@@ -39,6 +39,8 @@ expect 201 POST /api/enquiries "$ENQUIRY" "$ADMIN"; ID=$(jq .id /tmp/body)
 expect 409 POST /api/enquiries "$ENQUIRY" "$ADMIN"
 expect 204 PUT "/api/enquiries/$ID/status" '{"status":"Open"}' "$ADMIN"
 expect 200 GET /api/enquiries "" "$ADMIN"
+expect 200 GET "/api/quotations/readiness/$ID" "" "$ADMIN"
+jq -e '.ready and .lastSyncUtc==null and (.notices|length)>0 and .warnings==[]' /tmp/body
 expect 200 GET /api/dashboard "" "$ADMIN"
 expect 204 POST /api/users '{"email":"viewer@example.com","password":"Viewer-Test-123!","role":"Viewer"}' "$ADMIN"
 expect 200 GET /api/users "" "$ADMIN"
@@ -145,7 +147,16 @@ jq -e '.ready' /tmp/body
 sync_batch 204 "$(resync '.batch=null|.failure="Offline"')"
 expect 200 GET /api/tally/pilot/status "" "$ADMIN"
 jq -e '.availability=="Offline" and .stale and .last!=null' /tmp/body
-expect 409 POST /api/quotations/draft "$draft" "$ADMIN"
+expect 200 GET /api/tally/availability "" "$VIEWER"
+jq -e '.status=="Offline" and .last!=null' /tmp/body
+expect 200 GET "/api/quotations/readiness/$ID" "" "$ADMIN"
+jq -e '.ready and .lastSyncUtc!=null and (.notices[0]|contains("saved stock"))' /tmp/body
+expect 200 GET "/api/tally/pilot/masters?kind=Product&page=0" "" "$ADMIN"
+offline_data=$(jq -c '.rows[0] | {stamp,targetId,price:10}' /tmp/body)
+expect 204 POST "/api/tally/pilot/$row/accept" "$offline_data" "$ADMIN"
+expect 409 POST "/api/tally/pilot/$row/accept" "$(jq -c '.stamp="2000-01-01T00:00:00Z"' <<<"$offline_data")" "$ADMIN"
+expect 200 POST /api/quotations/draft "$draft" "$ADMIN"
+offline_quote=$(jq -er .id /tmp/body)
 for qty in 99 0 -18 100; do
   sync_batch 204 "$(resync ".batch.products[0].quantity=$qty")"
   expect 200 GET "/api/quotations/readiness/$ID" "" "$ADMIN"
@@ -154,13 +165,14 @@ done
 sync_batch 204 "$(resync '.batch.products[0].quantity=590')"
 expect 200 GET /api/tally/pilot/status "" "$ADMIN"
 jq -e '.availability=="Online" and (.delayed|not)' /tmp/body
-echo "PASS offline hold, shortage warnings, exact balance and automatic recovery"
+echo "PASS offline draft, shortage warnings, exact balance and automatic recovery"
 expect 403 POST /api/quotations/draft "$draft" "$VIEWER"
 sync_batch 204 "$(resync '.batch.products[0].quantity=-18')"
 expect 200 GET "/api/quotations/readiness/$ID" "" "$ADMIN"
 jq -e '.ready and .warnings==[{sku:"M10",balance:-18,unit:"Nos",requested:100}]' /tmp/body
 expect 200 POST /api/quotations/draft "$draft" "$ADMIN"
 Q=$(jq .id /tmp/body)
+test "$Q" = "$offline_quote"
 jq -e '.sheet.total == 1180 and .revision == 1' /tmp/body
 expect 200 POST /api/quotations/draft "$draft" "$ADMIN"
 test "$Q" = "$(jq .id /tmp/body)"
@@ -191,12 +203,12 @@ grep -aq '^%PDF-' /tmp/body
 expect 200 GET "/api/quotations?enquiryId=$ID" "" "$VIEWER"
 expect 200 PUT "/api/products/$PRODUCT" '{"sku":"M10","name":"Test bolt","unit":"Nos","price":11}' "$ADMIN"
 expect 409 GET "/api/quotations/$Q/pdf" "" "$ADMIN"
-expect 409 POST /api/quotations/draft "$(jq -c '.previousRevision=1' <<<"$draft")" "$ADMIN"
-jq -e '.error | contains("price approval")' /tmp/body
+expect 200 GET "/api/quotations/readiness/$ID" "" "$ADMIN"
+jq -e '.ready and (.notices|any(contains("price review")))' /tmp/body
 expect 200 GET "/api/tally/pilot/masters?kind=Product&page=0" "" "$ADMIN"
 data=$(jq -c '.rows[0] | {stamp,targetId,price:11}' /tmp/body)
 expect 204 POST "/api/tally/pilot/$row/accept" "$data" "$ADMIN"
-echo "PASS price change requires fresh admin approval"
+echo "PASS admin ERP price change warns and invalidates old PDF"
 if [[ "${Tally__CloudTest:-}" == true ]]; then
   # Age fixtures only in the ephemeral CI SQL container.
   age_test() {
@@ -208,13 +220,17 @@ if [[ "${Tally__CloudTest:-}" == true ]]; then
   expect 200 GET /api/tally/pilot/status "" "$ADMIN"
   jq -e '.delayed and .stale' /tmp/body
   expect 200 GET "/api/quotations/readiness/$ID" "" "$ADMIN"
-  jq -e '.ready==false and (.reason|contains("delayed"))' /tmp/body
+  jq -e '.ready and (.notices|any(contains("delayed")))' /tmp/body
   age_test 11 "'Run','MasterCursor'"
   age_test -44640 "'PriceCheck'"
   expect 200 GET "/api/quotations/readiness/$ID" "" "$ADMIN"
-  jq -e '.ready==false and (.reason|contains("price approval"))' /tmp/body
+  jq -e '.ready and (.notices|any(contains("price review")))' /tmp/body
   age_test 44640 "'PriceCheck'"
+  sync_batch 204 "$(resync '.batch=null|.failure="Offline"')"
   source tests/mail.sh
+  sync_batch 204 "$(resync '.batch.products[0].quantity=590')"
+  expect 200 GET "/api/quotations/readiness/$ID" "" "$ADMIN"
+  jq -e '.ready and .notices==[] and .warnings==[]' /tmp/body
   echo 'PASS missed reports and expired price checks'
 fi
 expect 200 POST /api/quotations/draft "$(jq -c '.previousRevision=1' <<<"$draft")" "$ADMIN"
@@ -305,11 +321,11 @@ if [[ "${Tally__CloudTest:-}" == true ]]; then
   expect 200 GET "/api/tally/pilot/masters?kind=Product&page=0" "" "$OTHER"
   held=$(jq -r '.rows[0].id' /tmp/body)
   payload=$(jq -c '.rows[0] | {stamp,sku:"HOLD",price:12}' /tmp/body)
-  expect 409 POST "/api/tally/pilot/$held/accept" "$payload" "$OTHER"
+  expect 204 POST "/api/tally/pilot/$held/accept" "$payload" "$OTHER"
   CONNECTOR_KEY="$other_key" sync_batch 204 "$(resync "$mixed"'|.batch.products[0].quantity=43|.batch.products[0].balanceMissing=false')"
   expect 200 GET /api/tally/stock "" "$OTHER"
   jq -e 'length==2 and any(.[]; .quantity==43) and all(.[]; .quantity!=null)' /tmp/body
-  echo 'PASS stock hold, zero, blocked approval and recovery'
+  echo 'PASS unknown stock mapping, zero and recovery'
   expect 200 GET /api/tally/stock "" "$ADMIN"
   jq -e '.[0].quantity==590' /tmp/body
   expect 200 GET /api/tally/pilot/status "" "$ADMIN"
@@ -320,6 +336,8 @@ if [[ "${Tally__CloudTest:-}" == true ]]; then
   echo 'PASS stale checkpoint rejected'
   expect 200 POST '/api/tally/pilot/key?revoke=true' "" "$ADMIN"
   check_key "$CONNECTOR_KEY" 401
+  expect 200 GET "/api/quotations/readiness/$ID" "" "$ADMIN"
+  jq -e '.ready and (.notices|length)>0' /tmp/body
   check_key "$other_key" 200
   echo 'PASS tenant isolation and independent revocation'
 fi

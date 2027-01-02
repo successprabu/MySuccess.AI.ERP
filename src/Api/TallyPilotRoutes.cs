@@ -152,13 +152,14 @@ public static partial class TallyPilotRoutes
                 var company = user.CompanyId();
                 var e = await db.TallyEntries.SingleOrDefaultAsync(x => x.CompanyId == company && x.Id == id);
                 if (e == null || !IsMaster(e)) return Results.NotFound();
-                var cutoff = DateTime.UtcNow.AddMinutes(-Delay(config));
-                if (!await Paired(db,company,config) || e.Stamp != input.Stamp ||
+                if (e.Stamp != input.Stamp)
+                    return Results.Conflict(new { error = "This saved item changed. Refresh and check the latest details." });
+                if (company != config.GetValue<Guid>("CompanyId") || string.IsNullOrWhiteSpace(config["Tally:Company"]) ||
                     !await db.TallyEntries.AnyAsync(x => x.CompanyId == company && x.Kind == "MasterCursor" &&
-                        x.Stamp >= cutoff && x.Accepted == config.Provider) ||
+                        x.Accepted == config.Provider) ||
                     !await db.TallyEntries.AnyAsync(x => x.CompanyId == company && x.Kind == "State" &&
-                        x.Payload == "OK" && x.Accepted == config["Tally:Company"]))
-                    return Results.Conflict(new { error = "Sync and refresh before applying this revision." });
+                        x.Accepted == config["Tally:Company"]))
+                    return Results.Conflict(new { error = "This saved item does not match the configured source. Check the company settings." });
                 var previous = e.TargetId;
                 if (input.PreviousProductId != null && (e.Kind != "Product" || previous != input.PreviousProductId))
                     return Results.Conflict(new { error = "The link changed. Refresh before continuing." });
@@ -177,7 +178,6 @@ public static partial class TallyPilotRoutes
                 if (previous != null && input.TargetId != previous && input.PreviousProductId == null)
                     return Results.Conflict(new { error = "This source already has a mapping." });
                 var r = Read(e);
-                if (r.BalanceMissing) return Results.Conflict(new { error = "Verify the closing quantity in Tally and sync again." });
                 if (e.Kind == "Customer" && e.Accepted == Master(r)) return Results.NoContent();
                 CompanyRecord target;
                 if (e.Kind == "Customer")

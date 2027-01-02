@@ -32,7 +32,7 @@ const norm=(s:string)=>s.trim().toLowerCase().replace(/\s+/g,' ');
     <h2>Product mapping</h2>
     <p>Choose a Tally item and its ERP product. Saving updates the ERP name and selling price. Quantities stay in Tally.</p>
     <details><summary>How do matches work?</summary>
-      <p>Suggestions require one matching name and exact unit. Verify the pack size before linking. A SKU is your unique product code. Unlinking keeps both records and stops new quotes for that product until reviewed.</p>
+      <p>Suggestions require one matching name and exact unit. Verify the pack size before linking. A SKU is your unique product code. Unlinking keeps both records and removes its stock estimate from future quotes.</p>
     </details>
     <div class="toolbar">
       <label>Find stock or SKU<input type="search" [value]="search" #term (input)="search=term.value;page=0" placeholder="Try Cement"></label>
@@ -41,25 +41,24 @@ const norm=(s:string)=>s.trim().toLowerCase().replace(/\s+/g,' ');
       </select></label>
       <button type="button" class="secondary" [disabled]="busy()" (click)="reload()">Refresh</button>
     </div>
-    @if(offline){<p class="warn">Waiting for a recent successful Tally sync. Open the correct company in TallyPrime and refresh here.</p>
+    @if(offline){<p class="warn">{{savedHint()}} You can still link products and confirm ERP prices.</p>
       <button type="button" [disabled]="busy()" (click)="sync()">Request sync</button>}
     @if(visible(); as list){
       <p>{{list.length}} results
         @if(!single() && list.length){
-          <button type="button" class="secondary" (click)="selectPage(list)" [disabled]="busy() || offline" title="Only ready exact name and unit suggestions on this page">Select page suggestions</button>
+          <button type="button" class="secondary" (click)="selectPage(list)" [disabled]="busy()" title="Only ready exact name and unit suggestions on this page">Select page suggestions</button>
         }
       </p>
       @for(d of list.slice(page*15,page*15+15);track d.item.id){
         <article>
           <div class="head">
-            @if(!single()){<input type="checkbox" [attr.aria-label]="'Include '+d.item.name" [checked]="d.selected" #include (change)="d.selected=include.checked" [disabled]="busy() || offline || d.item.quantity==null">}
+            @if(!single()){<input type="checkbox" [attr.aria-label]="'Include '+d.item.name" [checked]="d.selected" #include (change)="d.selected=include.checked" [disabled]="busy()">}
             <strong>{{d.item.name}}</strong>
             <span>{{d.item.quantity ?? 'Unknown'}} {{d.item.unit}}</span>
             <span class="pill" [class.ok]="status(d)==='Linked'">{{status(d)}}</span>
           </div>
           @if(d.item.productId){<small>Current ERP product #{{d.item.productId}} {{byId.get(d.item.productId)?.sku}}</small>}
-          @if(d.item.quantity==null){<small class="warn">Check the closing quantity in Tally and sync again. Unknown is different from zero.</small>}
-          @else {
+          @if(d.item.quantity==null){<small class="warn">Quantity unknown. You can link this item without confirming availability.</small>}
             <div class="fields">
               <label>ERP product ({{d.item.unit}})
                 <select #target (change)="d.target=+target.value;choose(d)" [disabled]="busy()">
@@ -78,11 +77,10 @@ const norm=(s:string)=>s.trim().toLowerCase().replace(/\s+/g,' ');
             <small>{{d.hint || 'Only active products with the same unit and no other link are available.'}}</small>
             @if(d.issue){<p role="alert">{{d.issue}}</p>}
             <div class="head">
-              <button type="button" [disabled]="busy() || offline" (click)="apply([d])">{{d.target===0?'Create & link':!d.item.productId?'Link product':d.item.productId===d.target?'Confirm price':'Remap product'}}</button>
+              <button type="button" [disabled]="busy()" (click)="apply([d])">{{d.target===0?'Create & link':!d.item.productId?'Link product':d.item.productId===d.target?'Confirm price':'Remap product'}}</button>
               @if(single() && status(d)==='Linked'){<button type="button" class="secondary" (click)="publish(d.item.productId!)">Use linked product</button>}
-              @if(d.item.productId){<button type="button" class="secondary danger" [disabled]="busy() || offline" (click)="apply([d],true)">Unlink</button>}
+              @if(d.item.productId){<button type="button" class="secondary danger" [disabled]="busy()" (click)="apply([d],true)">Unlink</button>}
             </div>
-          }
           <button type="button" class="secondary" (click)="history(d.item.id)" [attr.aria-expanded]="audit()?.id===d.item.id">Link history</button>
           @if(audit();as a){
             @if(a.id===d.item.id){
@@ -105,7 +103,7 @@ const norm=(s:string)=>s.trim().toLowerCase().replace(/\s+/g,' ');
           <button type="button" class="secondary" [disabled]="(page+1)*15>=list.length" (click)="page=page+1">Next</button>
         }
         @if(!single() && selected().length){
-          <button type="button" [disabled]="busy() || offline" (click)="apply(selected())">Review & apply {{selected().length}}</button>
+          <button type="button" [disabled]="busy()" (click)="apply(selected())">Review & apply {{selected().length}}</button>
           <button type="button" class="secondary" [disabled]="busy()" (click)="clear()">Clear selection</button>
         }
         @if(busy()){<span role="status">Working...</span>}
@@ -127,6 +125,8 @@ export class ProductLinks {
   query=input('');
   saved=output<LinkResult>();
   money=inr.format;
+  last:string|null=null;
+  savedHint(){return 'Using saved ERP data. '+(this.last?'Last stock sync '+ist(this.last)+' IST.':'Stock sync time unavailable.');}
   search='';filter='All';page=0;offline=true;
   busy=signal(false);message=signal('');error=signal('');
   rows:Edit[]=[];
@@ -152,7 +152,7 @@ export class ProductLinks {
   clear(){this.rows.forEach(d=>d.selected=false);}
   selectPage(list:Edit[]){
     for(const d of list.slice(this.page*15,this.page*15+15))
-      if(d.hint && d.target>0 && d.price && d.item.quantity!=null) d.selected=true;
+      if(d.hint && d.target>0 && d.price) d.selected=true;
     if(!this.selected().length) this.message.set('No exact suggestions with a price on this page. Choose products and prices manually.');
   }
   choose(d:Edit){
@@ -160,8 +160,10 @@ export class ProductLinks {
     d.price=this.byId.get(d.target)?.price || d.item.rate || null;
   }
   async load(){
-    const [data,state]=await Promise.all([api<Catalogue>(this.root+'/product-links'),api<{stale:boolean;pending:boolean}>(this.root+'/status')]);
+    const [data,state]=await Promise.all([api<Catalogue>(this.root+'/product-links'),api<{stale:boolean;pending:boolean;last:string|null}>(this.root+'/status')
+      .catch(()=>({stale:true,pending:false,last:null}))]);
     this.audit.set(null);
+    this.last=state.last;
     this.offline=state.stale||state.pending;
     this.products=data.products;
     this.byId=new Map(data.products.map(p=>[p.id,p]));
@@ -196,7 +198,7 @@ export class ProductLinks {
     finally{this.busy.set(false);}
   }
   async apply(batch:Edit[],unlink=false){
-    if(this.busy() || this.offline)return;
+    if(this.busy())return;
     this.message.set('');this.error.set('');
     if(batch.length>50){this.error.set('Review up to 50 items at a time.');return;}
     const used=new Set<string>();
@@ -213,7 +215,7 @@ export class ProductLinks {
       summary.push(d.item.name+' ('+d.item.unit+') '+(unlink?'unlink from #'+d.item.productId:
         (d.item.productId?'from #'+d.item.productId+' ':'')+'-> '+(p?p.sku+' '+p.name:d.sku.trim()+' (new)')+' / '+this.money(d.price!)));
     }
-    if(!confirm((unlink?'Remove this link and its price approval? Both records will remain.':
+    if(!confirm((this.offline?this.savedHint()+'\n':'')+(unlink?'Remove this link and its price approval? Both records will remain.':
       'Approve these ERP names and selling prices? Tally stays unchanged. Each item saves separately.')+'\n\n'+summary.join('\n')))return;
     this.busy.set(true);
     const failed:string[]=[];

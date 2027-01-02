@@ -11,7 +11,7 @@ internal static class QuotePdf
         sheet.Items.SelectMany(i => new[] { i.Name, i.Sku, i.Unit }).Append(sheet.Customer).Append(sheet.Recipient ?? "")
             .All(s => s.All(c => c is >= ' ' and <= '~'));
 
-    internal static byte[] Render(QuoteRevision revision, QuoteSheet sheet, bool pendingStock = false)
+    internal static byte[] Render(QuoteRevision revision, QuoteSheet sheet, bool pendingStock = false, bool uncertain = false)
     {
         var culture = CultureInfo.GetCultureInfo("en-IN");
         string Money(decimal n) => n.ToString("N2", culture);
@@ -53,6 +53,7 @@ internal static class QuotePdf
         Line($"TOTAL    INR {Money(sheet.Total)}", 14);
         y -= 10;
         if (pendingStock) Line("Availability subject to replenishment. Delivery is not guaranteed.");
+        else if (uncertain) Line("Stock availability and delivery are subject to confirmation.");
         else Line("Stock and delivery dates require separate confirmation.");
 
         var objects = new List<string> {

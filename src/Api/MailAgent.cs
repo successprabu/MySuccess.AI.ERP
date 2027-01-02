@@ -255,8 +255,8 @@ public static class MailAgent
             if(matches.Count!=1) return Hold("Check the active SKU and unit for every line.");
             enquiry.Lines.Add(new EnquiryLine {ProductId=matches[0].Id,Product=matches[0],Quantity=line.Quantity});
         }
-        var warnings = new List<StockShortage>();
-        if(await TallyPilotRoutes.BlockReason(db,config,enquiry,warnings) is {} reason) return Hold(reason);
+        var check = new QuoteCheck();
+        if(await TallyPilotRoutes.BlockReason(db,config,enquiry,check) is {} reason) return Hold(reason);
         var until=today.AddDays(policy.Settings.ValidDays);
         if(Quotations.Price(enquiry,until,policy.Settings.TaxPercent!.Value) is not {} preliminary ||
             preliminary.Items.Any(i=>i.Amount<=0)) return Hold("Check approved pricing.");
@@ -274,8 +274,10 @@ public static class MailAgent
         db.QuoteRevisions.Add(quote);
         await db.SaveChangesAsync();
         row.TargetId=enquiry.Id;
-        return r with {Result="Draft",Reason=warnings.Count==0 ? "Pending human approval. Nothing sent." :
+        var warnings = check.Warnings;
+        return r with {Result="Draft",Reason=(check.Notices.Count>0 ? "Review saved data and availability. " : "") +
+            (warnings.Count==0 ? "Pending human approval. Nothing sent." :
             "Stock shortage at draft time: "+string.Join(", ",warnings.Select(w=>$"{w.Sku} ({w.Balance:0.###} {w.Unit})"))+
-            ". Confirm availability before delivery. Pending human approval. Nothing sent.",QuoteId=quote.Id};
+            ". Confirm availability before delivery. Pending human approval. Nothing sent."),QuoteId=quote.Id};
     }
 }

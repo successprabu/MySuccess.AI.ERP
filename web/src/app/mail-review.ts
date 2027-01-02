@@ -85,8 +85,9 @@ const norm=(s?:string|null)=>s?.trim().toLowerCase() || '';
               {{linked().has(line.id)?'Review link & price':'Find & link Tally item'}}</button>
           }
           @if(find(line.id); as p){
-            @if(!linked().has(p.id)){<small class="warn">{{admin()?'Link this product to Tally before drafting.':'Ask your admin to link this product.'}}</small>}
+            @if(!linked().has(p.id)){<small class="warn">No stock link shown. You can quote at the saved ERP price. Verify availability before delivery.</small>}
             @if(linked().get(p.id);as s){
+              @if(s.quantity==null || s.mapping!=='Linked'){<small class="warn">Stock unconfirmed. You can continue with ERP pricing.</small>}
               @if(s.quantity!=null && s.quantity<requested(p.id)){
                 <div class="warn" role="status">Stock shortage. Tally balance {{s.quantity}} {{s.unit}}, requested {{requested(p.id)}} {{s.unit}}. You can quote subject to replenishment. Update Tally before dispatch.</div>
               }

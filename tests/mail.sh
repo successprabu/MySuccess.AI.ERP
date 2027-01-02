@@ -23,6 +23,17 @@ jq -e '(.rows|length)==1 and .rows[0].quoteId>0' /tmp/body
 mail_id=$(jq .rows[0].enquiryId /tmp/body)
 expect 200 GET "/api/quotations?enquiryId=$mail_id" "" "$ADMIN"
 jq -e 'length==1 and .[0].approved==null and .[0].sheet.total==51.92' /tmp/body
+# Reload the mail draft through SQL before approval. Whole numbers become decimal(18,3).
+approve_mail_quote() {
+  local quote="$1"
+  expect 409 POST "/api/quotations/$quote/review" '{"approve":true,"confirmRecipient":"other@example.com"}' "$ADMIN"
+  jq -e '.error | contains("confirmed email")' /tmp/body
+  expect 200 POST "/api/quotations/$quote/review" '{"approve":true,"confirmRecipient":"buyer@example.com"}' "$ADMIN"
+  jq -e '.approved==true and .sheet.total==51.92' /tmp/body
+  expect 200 GET "/api/quotations/$quote/pdf" "" "$ADMIN"
+  grep -aq '^%PDF-' /tmp/body
+}
+approve_mail_quote "$(jq -er '.[0].id' /tmp/body)"
 for edit in '.sender="unknown@example.com"' '.hasAttachments=true' '.extraction.needsReview=true' '.extraction.lines[0].quantity=8'; do
   deliver 200 "$(jq -c --arg mid "$(cat /proc/sys/kernel/random/uuid)" ".messageId=\$mid|$edit" <<<"$incoming")"
   jq -e '.result=="Review"' /tmp/mail-body
@@ -30,6 +41,7 @@ done
 mail_row=$(jq .id /tmp/mail-body)
 decision='{"dismiss":false,"lines":[{"sku":"M10","quantity":4,"unit":"Nos","evidence":"reviewed"}]}'
 expect 200 POST "/api/mail-agent/$mail_row/review" "$decision" "$ADMIN"
+approve_mail_quote "$(jq -er '.quoteId' /tmp/body)"
 expect 409 POST "/api/mail-agent/$mail_row/review" "$decision" "$ADMIN"
 # Verified alternate addresses are company-local and never authorize automatic drafts.
 alternate=$(jq -c '.messageId="alt-one"|.sender="purchasing@example.com"' <<<"$incoming")

@@ -147,3 +147,6 @@ Read docs/availability.md. Distinguish missing reports from reported Tally failu
 - Admin only. Scope catalogues, audit and link mutations to the active company. Treat name and unit matches as suggestions until reviewed. Require the previous target for remapping and unlinking. Record changes in Approval. Unlink clears the price approval and keeps both masters.
 - Reuse the same controls in mail review, stock, products and Product mapping. Bulk approval saves each confirmed row separately. Preserve enquiry edits and recheck quotation readiness server-side.
 - Prepare email files from the approved PDF endpoint only. Never automatically send or mark delivered. Gmail compose requires a manual attachment. See docs/availability.md for the operator flow.
+
+## Quotation snapshot comparisons
+Compare stored and recalculated quote JSON by value. Decimal scale may change after SQL reload. Never use text equality, tolerances or rounding to approve a changed quote. Cover Gmail auto-drafts and reviewed drafts through approval and PDF export in tests/mail.sh.

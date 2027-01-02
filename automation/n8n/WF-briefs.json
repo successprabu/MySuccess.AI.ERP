@@ -1,0 +1,280 @@
+{
+  "name": "MySuccess ERP · Company business updates",
+  "nodes": [
+    {
+      "id": "bb110000-0000-4000-8000-000000000000",
+      "name": "Check every five minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "bb110000-0000-4000-8000-000000000001",
+      "name": "Claim due summaries",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "url": "https://mysuccesserpapi-hegbf4ckhqd0h0bq.southindia-01.azurewebsites.net/api/automation/v1/briefs/claim",
+        "method": "POST",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "bb110000-0000-4000-8000-000000000002",
+      "name": "Recipients",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "fieldToSplitOut": "work",
+        "options": {}
+      }
+    },
+    {
+      "id": "bb110000-0000-4000-8000-000000000003",
+      "name": "Email channel",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        700,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "match-email",
+              "leftValue": "={{ $json.channel }}",
+              "rightValue": "Email",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "bb110000-0000-4000-8000-000000000004",
+      "name": "Company Gmail",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        950,
+        -155
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $json.address }}",
+        "subject": "MySuccess ERP business update",
+        "emailType": "text",
+        "message": "={{ $json.text }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "bb110000-0000-4000-8000-000000000005",
+      "name": "WhatsApp template",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        950,
+        155
+      ],
+      "parameters": {
+        "url": "https://graph.facebook.com/GRAPH_VERSION/PHONE_NUMBER_ID/messages",
+        "method": "POST",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {messaging_product:'whatsapp',to:$json.address.slice(1),type:'template',template:{name:'erp_business_update',language:{code:'en'},components:[{type:'body',parameters:[{type:'text',text:$json.text.replace(/\\s+/g,' ')}]}]}} }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "bb110000-0000-4000-8000-000000000006",
+      "name": "Record email acceptance",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1190,
+        -155
+      ],
+      "parameters": {
+        "url": "https://mysuccesserpapi-hegbf4ckhqd0h0bq.southindia-01.azurewebsites.net/api/automation/v1/briefs/ack",
+        "method": "POST",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {ticket:$('Recipients').item.json.ticket,providerId:$json.id} }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "bb110000-0000-4000-8000-000000000007",
+      "name": "Record WhatsApp acceptance",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1190,
+        155
+      ],
+      "parameters": {
+        "url": "https://mysuccesserpapi-hegbf4ckhqd0h0bq.southindia-01.azurewebsites.net/api/automation/v1/briefs/ack",
+        "method": "POST",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {ticket:$('Recipients').item.json.ticket,providerId:$json.messages[0].id} }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Check every five minutes": {
+      "main": [
+        [
+          {
+            "node": "Claim due summaries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim due summaries": {
+      "main": [
+        [
+          {
+            "node": "Recipients",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recipients": {
+      "main": [
+        [
+          {
+            "node": "Email channel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email channel": {
+      "main": [
+        [
+          {
+            "node": "Company Gmail",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "WhatsApp template",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Company Gmail": {
+      "main": [
+        [
+          {
+            "node": "Record email acceptance",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WhatsApp template": {
+      "main": [
+        [
+          {
+            "node": "Record WhatsApp acceptance",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 240
+  }
+}

@@ -92,6 +92,8 @@ if (hasDatabase)
     app.Use(async (context, next) =>
     {
         if (context.Request.Path.StartsWithSegments("/api/tally") || context.Request.Path.StartsWithSegments("/api/quotations") ||
+            context.Request.Path.StartsWithSegments("/api/briefs") ||
+            context.Request.Path.StartsWithSegments("/api/general") ||
             context.Request.Path.StartsWithSegments("/api/dashboard"))
         {
             context.Response.Headers.CacheControl = "private, no-store";
@@ -154,6 +156,7 @@ if (hasDatabase)
     app.MapAuth();
     app.MapErp();
     app.MapMailAgent();
+    app.MapBriefs();
     try
     {
         using var scope = app.Services.CreateScope();

@@ -1,4 +1,5 @@
 import { Component, input, signal, OnInit } from '@angular/core';
+import { Notifications } from './notifications';
 import { api } from './api';
 
 export interface Contact {
@@ -21,7 +22,7 @@ export interface Contact {
 export class ContactCard { party=input<Contact|null>(); }
 
 @Component({
-  selector:'erp-general',
+  selector:'erp-general', imports:[Notifications],
   styles:['.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:16px}textarea{min-height:100px}label{display:block;margin-bottom:12px}'],
   template:`
     <h1>General</h1>
@@ -50,6 +51,7 @@ export class ContactCard { party=input<Contact|null>(); }
       </form>
     }
     <p role="status">{{message()}}</p>
+    <erp-notifications />
   `
 })
 export class General implements OnInit {

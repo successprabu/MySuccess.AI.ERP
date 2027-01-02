@@ -174,3 +174,13 @@ Check(updated.Root() != manifest.Root() && patched.Count(r => updated.Changed("P
 Check(!SyncIndex.Masters(baseline with { Products = staged.Skip(1).ToArray() }).Covers(manifest), "Missing IDs force reconciliation");
 try { SyncIndex.Merge(staged,[adjusted,adjusted],x=>x.Key); throw new Exception("Duplicate delta"); }
 catch (InvalidDataException) { Check(true,"Duplicate patch blocked"); }
+var recipient = new BriefRecipient(Guid.NewGuid(),"Test","Sales","Email","test@example.com","",true,"","","","Daily",false);
+var plan = BriefSchedule.Default with {Enabled=true};
+var evening = new DateTime(2027,1,2,20,0,0);
+Check(plan.Due(recipient,evening).SequenceEqual(["Evening"]), "8 PM default");
+Check(!plan.Due(recipient,evening.AddHours(-1)).Any() && !plan.Due(recipient,evening.AddMinutes(30)).Any(), "No early or late sends");
+Check(!plan.Due(recipient,evening.AddHours(-7)).Any(), "Midday off by default");
+Check(plan.Due(recipient with {Evening="18:00"},evening.AddHours(-2)).Single()=="Evening","Personal override");
+Check(!(plan with {Holidays=[DateOnly.FromDateTime(evening)]}).Due(recipient,evening).Any(),"Skip holidays");
+Check(!plan.Due(recipient with {Frequency="Weekly"},evening).Any(),"Only first working day");
+Check(!plan.Due(recipient with {Enabled=false},evening).Any(),"Disabled recipient");

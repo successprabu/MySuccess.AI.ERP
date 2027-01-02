@@ -81,14 +81,14 @@ const norm=(s?:string|null)=>s?.trim().toLowerCase() || '';
                 }
               </select>
             </label>
-            <label>Quantity<input type="number" [name]="'q'+i" required step="0.001" min="0.001" max="1000000000" [value]="line.quantity" (input)="confirmed.checked=false"></label>
+            <label>Quantity<input type="number" [name]="'q'+i" required step="0.001" min="0.001" max="1000000000" #qty [value]="line.quantity" (input)="line.quantity=+qty.value;confirmed.checked=false"></label>
             <label>Unit<input readonly [value]="find(line.id)?.unit || '—'"></label>
             <button type="button" class="secondary" [disabled]="rows.length===1" (click)="rows.splice(i,1);confirmed.checked=false">Remove</button>
           </div>
           @if(find(line.id); as p){
             @if(linked().get(p.id);as s){
-              @if(s.quantity!=null && s.quantity<0){
-                <div class="warn" role="status">Negative stock: {{s.quantity}} {{s.unit}}. You can quote subject to replenishment. Update Tally before dispatch.</div>
+              @if(s.quantity!=null && s.quantity<requested(p.id)){
+                <div class="warn" role="status">Stock shortage. Tally balance {{s.quantity}} {{s.unit}}, requested {{requested(p.id)}} {{s.unit}}. You can quote subject to replenishment. Update Tally before dispatch.</div>
               }
             }
             <small class="hint">Listed price · {{p.price>0 ? money(p.price) : 'Needs review'}} / {{p.unit}}
@@ -121,6 +121,9 @@ export class MailReview {
   stock=input.required<Stock[]>();
   linked=computed(()=>new Map(this.stock().filter(s=>s.productId!=null).map(s=>[s.productId!,s])));
   unlinked=computed(()=>this.stock().filter(s=>!s.productId || s.mapping==='Inactive'));
+  requested(id:number){
+    return this.rows.reduce((sum,line)=>line.id===id ? sum+Math.round(line.quantity*1000) : sum,0)/1000;
+  }
   balance(id:number){
     const s=this.linked().get(id);
     if(!s) return 'No Tally link shown';

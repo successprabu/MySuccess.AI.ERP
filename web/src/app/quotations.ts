@@ -48,7 +48,7 @@ interface Revision {
           @if(check(); as result){
             @if(result.warnings?.length){
               <div class="notice" role="status">
-                <strong>Negative stock · Confirm availability before delivery</strong>
+                <strong>Stock shortage · Confirm availability before delivery</strong>
                 @for(w of result.warnings;track w.sku){
                   <div>{{w.sku}} · Tally balance {{w.balance}} {{w.unit}} · Requested {{w.requested}} {{w.unit}}</div>
                 }
@@ -93,7 +93,7 @@ interface Revision {
         @if(first && q.approved === null && canWrite() && selected()?.status === 'Open'){
           @if(check()?.warnings?.length){
             <label class="check notice"><input type="checkbox" #ack (change)="acknowledged.set(ack.checked)">
-              I understand the negative balance. This quote is subject to replenishment and does not guarantee delivery.</label>
+              I acknowledge the stock shortage. This quote is subject to replenishment and does not guarantee delivery.</label>
           }
           <label class="check"><input #confirmed type="checkbox" [disabled]="!q.sheet.recipient" (change)="verified.set(confirmed.checked)">
             I verified the recipient, rates, tax and validity for this revision.</label>
@@ -158,7 +158,7 @@ export class Quotations implements OnInit {
   review(q: Revision, approve: boolean) {
     return this.run(async () => {
       await api('/api/quotations/' + q.id + '/review', 'POST', {
-        approve, acknowledgeNegativeStock: approve && this.acknowledged() ? this.check()?.warnings : [],
+        approve, acknowledgeStockShortages: approve && this.acknowledged() ? this.check()?.warnings : [],
         confirmRecipient: approve ? q.sheet.recipient : null});
       await this.load();
     });

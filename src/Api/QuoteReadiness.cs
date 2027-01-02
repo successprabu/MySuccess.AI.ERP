@@ -4,13 +4,13 @@ using System.Text.Json;
 
 namespace MySuccess.Api;
 
-internal record NegativeStock(string Sku, decimal Balance, string Unit, decimal Requested);
+internal record StockShortage(string Sku, decimal Balance, string Unit, decimal Requested);
 
 public static partial class TallyPilotRoutes
 {
     static int Delay(AccountingProfile config) => Math.Min(Age(config), Math.Clamp(config.GetValue("Tally:DelayMinutes",10),1,1440));
 
-    internal static async Task<string?> BlockReason(ErpDb db, AccountingProfile config, Enquiry enquiry, List<NegativeStock> warnings)
+    internal static async Task<string?> BlockReason(ErpDb db, AccountingProfile config, Enquiry enquiry, List<StockShortage> warnings)
     {
         var company = enquiry.CompanyId;
         var entries = db.TallyEntries.AsNoTracking().Where(x => x.CompanyId == company);
@@ -43,9 +43,8 @@ public static partial class TallyPilotRoutes
             if (row.Unit != product.Unit || row.Name != product.Name || item.Accepted != Master(row))
                 return $"{sku} changed. Review the stock mapping and price.";
             var requested = group.Sum(x => x.Quantity);
-            if (row.Quantity.Value < 0)
-                warnings.Add(new NegativeStock(sku, row.Quantity.Value, product.Unit, requested));
-            else if (requested > row.Quantity.Value) return $"{sku} has insufficient stock for this enquiry.";
+            if (requested > row.Quantity.Value)
+                warnings.Add(new StockShortage(sku, row.Quantity.Value, product.Unit, requested));
             if (!prices.TryGetValue(item.SourceKey,out var price) || price.Stamp < approvedSince || price.Stamp > now ||
                 product.Price <= 0 || JsonSerializer.Deserialize<decimal>(price.Payload) != product.Price)
                 return $"{sku} needs a current admin price approval in Tally sync.";

@@ -8,7 +8,7 @@ using MySuccess.Domain;
 namespace MySuccess.Api;
 
 public record DraftQuote(int EnquiryId, int PreviousRevision, DateOnly ValidUntil, [Required] decimal? TaxPercent);
-internal record ReviewQuote([Required] bool? Approve, string? ConfirmRecipient, NegativeStock[]? AcknowledgeNegativeStock = null);
+internal record ReviewQuote([Required] bool? Approve, string? ConfirmRecipient, StockShortage[]? AcknowledgeStockShortages = null);
 
 public static class Quotations
 {
@@ -67,7 +67,7 @@ public static class Quotations
         {
             var enquiry = await Find(db,user.CompanyId(),id);
             if (enquiry == null) return Results.NotFound();
-            var warnings = new List<NegativeStock>();
+            var warnings = new List<StockShortage>();
             var reason = await TallyPilotRoutes.BlockReason(db,config,enquiry,warnings);
             return Results.Ok(new { ready = reason == null, reason, warnings });
         }).RequireAuthorization(p => p.RequireRole(Roles.Admin, Roles.Sales));
@@ -116,9 +116,9 @@ public static class Quotations
                 return Conflict("Only the latest pending revision on an open enquiry can be reviewed.");
             if (input.Approve == true)
             {
-                var warnings = new List<NegativeStock>();
+                var warnings = new List<StockShortage>();
                 if (await TallyPilotRoutes.BlockReason(db,config,e,warnings) is {} reason) return Conflict(reason);
-                if (!warnings.SequenceEqual(input.AcknowledgeNegativeStock ?? []))
+                if (!warnings.SequenceEqual(input.AcknowledgeStockShortages ?? []))
                     return Conflict("Stock warning changed or unconfirmed. Refresh and verify the current balance before approval.");
                 var email = Read(q).Recipient;
                 if (string.IsNullOrWhiteSpace(email) || input.ConfirmRecipient != email || !Current(q, e))

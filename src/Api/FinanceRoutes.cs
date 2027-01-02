@@ -6,6 +6,8 @@ using MySuccess.Domain;
 
 namespace MySuccess.Api;
 
+public record VoucherNote(string Guid, [System.ComponentModel.DataAnnotations.StringLength(2000)] string? Extra);
+public record SavedTerms(string Guid, string Terms, string Extra);
 public record PilotFiles(string Summary, string Ledgers, string Vouchers);
 public record PilotSummary(string Company, DateOnly From, DateOnly To, int LedgerCount, int VoucherCount);
 
@@ -149,6 +151,38 @@ public static partial class TallyPilotRoutes
             catch (InvalidDataException e) { return Results.BadRequest(new { error = e.Message }); }
         });
 
+        static string NoteKey(AccountingProfile config, string guid) =>
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+                JsonSerializer.Serialize(new[] { config.Provider, config["Tally:Company"], guid }))));
+
+        admin.MapPut("/finance/terms", (VoucherNote input, ClaimsPrincipal user, AccountingProfile config, ErpDb db) =>
+            Atomic(db, async () =>
+            {
+                var company = user.CompanyId();
+                if (!Enabled(config,company) || string.IsNullOrWhiteSpace(input.Guid)) return Results.Forbid();
+                var rows = Scope(db,company);
+                var period = Period(config);
+                var saved = await rows.SingleOrDefaultAsync(x => x.Kind == "FinanceBook" && x.SourceKey == period &&
+                    x.Accepted == config["Tally:Company"]);
+                var voucher = saved == null ? null : JsonSerializer.Deserialize<FinanceBook>(saved.Payload)!
+                    .Vouchers.FirstOrDefault(v => v.Guid == input.Guid);
+                var kind = voucher?.VoucherType switch {
+                    "Purchase Order" => "PO", "Sales Order" => "SO",
+                    "Sales" or "Purchase" or "Invoice" or "Sales Invoice" or "Purchase Invoice" => "Invoice",
+                    _ => null
+                };
+                if (kind == null) return Results.NotFound();
+                var key = NoteKey(config,input.Guid);
+                var row = await rows.SingleOrDefaultAsync(x => x.Kind == "VoucherTerms" && x.SourceKey == key);
+                var terms = row == null ? (await DocumentSettings.Get(db,company,config)).For(kind)
+                    : JsonSerializer.Deserialize<SavedTerms>(row.Payload)!.Terms;
+                if (row == null) db.Add(row = new TallyEntry { CompanyId=company, Kind="VoucherTerms", SourceKey=key, Payload="" });
+                var note = new SavedTerms(input.Guid,terms,input.Extra?.Trim() ?? "");
+                row.Payload = JsonSerializer.Serialize(note);
+                row.Stamp = DateTime.UtcNow;
+                return Results.Ok(note);
+            }));
+
         admin.MapGet("/finance", async Task<IResult> (ClaimsPrincipal user, AccountingProfile config, ErpDb db, HttpResponse response) =>
         {
             response.Headers.CacheControl = "private, no-store";
@@ -165,7 +199,20 @@ public static partial class TallyPilotRoutes
             var report = book == null ? null : Reconcile.Check(book);
             var totals = report?.Transactions.Where(x => x.Status == "Balanced").GroupBy(x => x.Voucher.VoucherType)
                 .Select(g => new { type = g.Key, count = g.Count(), value = g.Sum(x => x.Value) });
-            return Results.Ok(new { company = config["Tally:Company"], from = config["Tally:From"], to = config["Tally:To"],
+            var settings = await DocumentSettings.Get(db,company,config);
+            var links = await (from link in rows
+                join customer in db.Customers on link.TargetId equals (int?)customer.Id
+                where link.Kind == "Customer" && link.Accepted != null && customer.CompanyId == company
+                select new { link.SourceKey, customer }).ToListAsync();
+            var addresses = await DocumentSettings.Addresses(db, company, links.Select(x => x.customer.Id).ToArray());
+            var contacts = links.Select(x => new { guid=x.SourceKey, party=DocumentSettings.Buyer(x.customer,addresses) });
+            var keys = book?.Vouchers.Where(v => !string.IsNullOrEmpty(v.Guid)).Select(v => NoteKey(config,v.Guid!)).ToHashSet();
+            var notes = await rows.Where(x => x.Kind == "VoucherTerms").ToListAsync();
+            var savedTerms = notes.Where(x => keys?.Contains(x.SourceKey) == true)
+                .Select(x => JsonSerializer.Deserialize<SavedTerms>(x.Payload));
+            return Results.Ok(new { seller=settings.Seller, contacts, savedTerms,
+                defaults=new { po=settings.For("PO"), so=settings.For("SO"), invoice=settings.For("Invoice") },
+                company = config["Tally:Company"], from = config["Tally:From"], to = config["Tally:To"],
                 history, pending, last = saved?.Stamp, stale = saved == null || saved.Stamp < DateTime.UtcNow.AddMinutes(-Age(config))
                     || history.FirstOrDefault()?.Payload.StartsWith("OK ") != true, report, totals });
         });

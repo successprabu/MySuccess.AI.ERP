@@ -30,7 +30,7 @@ fi
 expect 401 POST /api/auth/login "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"wrong-password\"}"
 ADMIN=$(login "$ADMIN_EMAIL" "$ADMIN_PASSWORD")
 expect 200 GET /api/auth/me "" "$ADMIN"
-expect 201 POST /api/customers '{"name":"ABC Industries","email":"buyer@example.com"}' "$ADMIN"; CUSTOMER=$(jq .id /tmp/body)
+expect 201 POST /api/customers '{"name":"ABC Industries","email":"buyer@example.com","gstin":"TESTGST","phone":"12345","address":"Buyer Street"}' "$ADMIN"; CUSTOMER=$(jq .id /tmp/body)
 expect 400 POST /api/customers '{"name":""}' "$ADMIN"
 expect 201 POST /api/products '{"sku":"M10","name":"M10 bolt","unit":"Nos","price":10}' "$ADMIN"; PRODUCT=$(jq .id /tmp/body)
 expect 409 POST /api/products '{"sku":"M10","name":"Duplicate","unit":"Nos","price":1}' "$ADMIN"
@@ -45,6 +45,8 @@ expect 200 GET /api/dashboard "" "$ADMIN"
 expect 204 POST /api/users '{"email":"viewer@example.com","password":"Viewer-Test-123!","role":"Viewer"}' "$ADMIN"
 expect 200 GET /api/users "" "$ADMIN"
 VIEWER=$(login viewer@example.com 'Viewer-Test-123!')
+expect 403 PUT /api/general '{}' "$VIEWER"
+expect 204 PUT /api/general '{"name":"Test Seller","terms":"Shared terms","quoteTerms":"Quotation rules","invoiceTerms":"Invoice rules"}' "$ADMIN"
 expect 200 GET /api/customers "" "$VIEWER"
 expect 403 POST /api/customers '{"name":"Nope"}' "$VIEWER"
 expect 403 GET /api/users "" "$VIEWER"
@@ -140,7 +142,7 @@ expect 200 GET /api/tally/stock "" "$VIEWER"
 jq -e --argjson product "$PRODUCT" 'length == 1 and .[0].quantity == 590 and .[0].productId==$product and .[0].sku=="M10" and .[0].mapping=="Linked"' /tmp/body
 expect 200 GET "/api/tally/pilot/masters?kind=Product&page=0" "" "$ADMIN"
 jq -e '.rows[0].review == false and .rows[0].targetId > 0' /tmp/body
-draft=$(jq -nc --argjson id "$ID" '{enquiryId:$id,previousRevision:0,taxPercent:18,validUntil:"2099-01-01"}')
+draft=$(jq -nc --argjson id "$ID" '{enquiryId:$id,previousRevision:0,additionalTerms:"Special conditions",taxPercent:18,validUntil:"2099-01-01"}')
 expect 403 GET "/api/quotations/readiness/$ID" "" "$VIEWER"
 expect 200 GET "/api/quotations/readiness/$ID" "" "$ADMIN"
 jq -e '.ready' /tmp/body
@@ -156,6 +158,7 @@ offline_data=$(jq -c '.rows[0] | {stamp,targetId,price:10}' /tmp/body)
 expect 204 POST "/api/tally/pilot/$row/accept" "$offline_data" "$ADMIN"
 expect 409 POST "/api/tally/pilot/$row/accept" "$(jq -c '.stamp="2000-01-01T00:00:00Z"' <<<"$offline_data")" "$ADMIN"
 expect 200 POST /api/quotations/draft "$draft" "$ADMIN"
+jq -e '.sheet.details | .buyer.address=="Buyer Street" and .buyer.gstin=="TESTGST" and .buyer.phone=="12345" and .additionalTerms=="Special conditions"' /tmp/body
 offline_quote=$(jq -er .id /tmp/body)
 for qty in 99 0 -18 100; do
   sync_batch 204 "$(resync ".batch.products[0].quantity=$qty")"
@@ -197,6 +200,11 @@ sync_batch 204 "$(resync '.batch.products[0].quantity=590')"
 expect 200 GET "/api/quotations/readiness/$ID" "" "$ADMIN"
 jq -e '.ready and .warnings==[]' /tmp/body
 expect 200 GET "/api/quotations/$Q/pdf" "" "$ADMIN"
+for term in "Test Seller" "Buyer Street" "Shared terms" "Quotation rules" "Special conditions"; do grep -aq "$term" /tmp/body; done
+cp /tmp/body /tmp/approved.pdf
+expect 204 PUT /api/general '{"terms":"New terms","invoiceTerms":"Invoice rules"}' "$ADMIN"
+expect 200 GET "/api/quotations/$Q/pdf" "" "$ADMIN"
+cmp /tmp/approved.pdf /tmp/body
 grep -aq 'subject to replenishment' /tmp/body
 echo "PASS negative stock acknowledgement, changed balance, recovery and stable PDF warning"
 grep -aq '^%PDF-' /tmp/body
@@ -257,6 +265,11 @@ send_finance() {
 }
 expect 401 POST /api/tally/finance "$finance"
 send_finance 204 "$finance"
+expect 403 PUT /api/tally/pilot/finance/terms '{"guid":"V","extra":"Test"}' "$VIEWER"
+expect 404 PUT /api/tally/pilot/finance/terms '{"guid":"unknown"}' "$ADMIN"
+expect 200 PUT /api/tally/pilot/finance/terms '{"guid":"V","extra":"Local note"}' "$ADMIN"
+expect 200 GET /api/tally/pilot/finance "" "$ADMIN"
+jq -e '.savedTerms[0] | .extra=="Local note" and (.terms|contains("Invoice rules"))' /tmp/body
 send_finance 204 "$finance"
 expect 200 GET /api/tally/pilot/finance "" "$ADMIN"
 jq -e '.report.accounts[1].ledger.closingBalance==null and .report.accounts[1].role=="Supplier" and .report.accounts[0].difference==0 and .report.transactions[1].status=="Attendance" and .totals[0].value==100 and (.history|length)==1 and .pending==false' /tmp/body
@@ -282,6 +295,8 @@ if [[ "${Tally__CloudTest:-}" == true ]]; then
   scoped() {
     test "$(curl -sS -o /tmp/scope -w '%{http_code}' -H "Authorization: Bearer $1" -H "X-Erp-Company: $2" "$BASE$3")" = "$4"
   }
+  scoped "$ADMIN" "$sibling" /api/general 200
+  jq -e '.terms==null' /tmp/body
   scoped "$ADMIN" "$sibling" /api/customers 200
   jq -e 'length==0' /tmp/scope
   scoped "$ADMIN" "$sibling" "/api/quotations/$Q/pdf" 404

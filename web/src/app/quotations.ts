@@ -1,3 +1,4 @@
+import {Contact,ContactCard} from './general';
 import { Component, computed, input, output, OnInit, signal } from '@angular/core';
 import { api, day, inr, ist } from './api';
 import type { Enquiry } from './enquiries';
@@ -9,13 +10,14 @@ interface Revision {
   id: number; enquiryId: number; revision: number; approved: boolean | null;
   createdUtc: string; reviewedUtc: string | null;
   sheet: {
+    details?:{seller:Contact;buyer:Contact;terms:string;additionalTerms:string};
     customer: string; recipient: string | null; validUntil: string; taxPercent: number;
     items: {sku: string; name: string; unit: string; rate: number; quantity: number; amount: number}[];
     subtotal: number; tax: number; total: number;
   };
 }
 
-@Component({
+@Component({ imports:[ContactCard],
   selector: 'erp-quotations',
   styles: [`
     .panel {overflow-x:auto}
@@ -44,6 +46,7 @@ interface Revision {
         <button class="secondary" [disabled]="busy()" (click)="refresh()">Refresh</button>
       </div>
       @if(selected(); as e){
+        <erp-contact [party]="e.buyer"/>
         @for(l of e.lines; track $index){<div>{{l.sku}} · {{l.quantity}} {{l.unit}}</div>}
         @if(canWrite() && (e.status === 'Open' || e.status === 'Quoted')){
           @if(check(); as result){
@@ -66,8 +69,15 @@ interface Revision {
             }
             <p role="status" [class.warn]="!result.ready">{{!result.ready ? result.reason : result.notices?.length || result.warnings?.length ? '' : 'Stock and approved prices checked'}}</p>
           }
-          <details [open]="!latest() || latest()?.approved===false"><summary>{{latest()?'Change price, tax or validity':'Prepare draft'}}</summary>
-          <form class="row" (submit)="$event.preventDefault(); draft(valid.value, rate.valueAsNumber)">
+          <details [open]="!latest() || latest()?.approved===false"><summary>{{latest()?'Change terms, price, tax or validity':'Prepare draft'}}</summary>
+          <form class="row" (submit)="$event.preventDefault(); draft(valid.value, rate.valueAsNumber, extra.value)">
+            <div style="flex-basis:100%">
+              @if(defaults()){<strong>Company terms</strong><p style="white-space:pre-wrap;overflow-wrap:anywhere">{{defaults()}}</p>}
+              <label>Additional terms for this quotation only
+                <textarea #extra rows="3" maxlength="2000" [value]="latest()?.sheet?.details?.additionalTerms || ''" placeholder="For example, delivery within 10 days of order confirmation"></textarea>
+              </label>
+              <small>Use printable English for the PDF. Review all terms on the saved revision before approval.</small>
+            </div>
             <label>Valid through (IST)<input type="date" #valid required [value]="latest()?.sheet?.validUntil || ''"></label>
             <label>Tax (%)<input type="number" #rate min="0" max="100" step="0.01" required [value]="latest()?.sheet?.taxPercent ?? ''"></label>
             <button [disabled]="busy() || !loaded() || !check()?.ready">{{latest() ? 'Create new revision' : 'Create draft'}}</button>
@@ -84,6 +94,17 @@ interface Revision {
           <h2>Q-{{q.enquiryId}}-R{{q.revision}} · {{q.sheet.customer}}</h2>
           <span class="tag">{{!first ? 'Superseded' : q.approved === null ? 'Pending review' : q.approved ? 'Approved' : 'Rejected'}}</span>
         </div>
+        @if(q.sheet.details; as d){
+          <div class="row">
+            @if(d.seller.name || d.seller.phone || d.seller.email || d.seller.gstin || d.seller.address){
+              <div><small>From</small><erp-contact [party]="d.seller"/></div>}
+            <div><small>Customer</small><erp-contact [party]="d.buyer"/></div>
+          </div>
+          @if(d.terms || d.additionalTerms){
+            <h3>Terms and conditions</h3>
+            <div style="white-space:pre-wrap;overflow-wrap:anywhere">{{d.terms}}@if(d.additionalTerms){<p>{{d.additionalTerms}}</p>}</div>
+          }
+        } @else {<small>Create a new revision to include company details and terms.</small>}
         <div>{{q.sheet.recipient || 'Missing email · update Customers and revise'}} · Valid through {{day(q.sheet.validUntil)}}</div>
         <small>Created {{ist(q.createdUtc)}} IST @if(q.reviewedUtc){ · Reviewed {{ist(q.reviewedUtc)}} IST}</small>
         <table>
@@ -155,7 +176,12 @@ export class Quotations implements OnInit {
   day = day;
   ist = ist;
 
-  ngOnInit() { this.select(this.initialId()); }
+  defaults=signal('');
+  ngOnInit() {
+    api<{terms?:string;quoteTerms?:string}>('/api/general')
+      .then(d=>this.defaults.set([d.terms,d.quoteTerms].filter(Boolean).join('\n\n')))
+      .catch(()=>this.defaults.set('Check the saved revision for company terms.'));
+    this.select(this.initialId()); }
   select(id: number) { this.id.set(id); this.refresh(); }
   refresh() { return this.run(() => this.load()); }
   private async load() {
@@ -170,10 +196,10 @@ export class Quotations implements OnInit {
     if (this.id() && this.canWrite()) this.check.set(await api<Readiness>('/api/quotations/readiness/'+this.id()));
     this.loaded.set(true);
   }
-  draft(validUntil: string, taxPercent: number) {
+  draft(validUntil: string, taxPercent: number, additionalTerms:string) {
     return this.run(async () => {
       await api('/api/quotations/draft', 'POST', {
-        enquiryId: this.id(), previousRevision: this.latest()?.revision ?? 0, validUntil, taxPercent
+        enquiryId: this.id(), previousRevision: this.latest()?.revision ?? 0, validUntil, taxPercent, additionalTerms
       });
       await this.load();
     });

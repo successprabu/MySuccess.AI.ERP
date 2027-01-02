@@ -7,7 +7,7 @@ using MySuccess.Domain;
 
 namespace MySuccess.Api;
 
-public record DraftQuote(int EnquiryId, int PreviousRevision, DateOnly ValidUntil, [Required] decimal? TaxPercent);
+public record DraftQuote(int EnquiryId, int PreviousRevision, DateOnly ValidUntil, [Required] decimal? TaxPercent, [StringLength(2000)] string? AdditionalTerms = null);
 internal record ReviewQuote([Required] bool? Approve, string? ConfirmRecipient, StockShortage[]? AcknowledgeStockShortages = null);
 
 public static class Quotations
@@ -63,7 +63,7 @@ public static class Quotations
             return "The customer email is missing or has changed. Verify it in Customers and create a new revision.";
         if (sheet.Customer != fresh.Customer)
             return "The customer name changed. Verify the customer and create a new revision.";
-        if (SameSnapshot(q, fresh)) return null;
+        if (SameSnapshot(q, fresh with { Details = sheet.Details })) return null;
         if (sheet.Items.Length != fresh.Items.Length)
             return "The list of products changed. Review the enquiry and create a new revision.";
         for (var i = 0; i < sheet.Items.Length; i++)
@@ -113,6 +113,7 @@ public static class Quotations
             var sheet = Price(e, input.ValidUntil, tax);
             if (sheet == null || sheet.Items.Any(i => i.Amount <= 0))
                 return Conflict("Check the active customer, product units and positive prices.");
+            sheet = await DocumentSettings.Snapshot(db, config, e, sheet, input.AdditionalTerms);
             var snapshot = JsonSerializer.Serialize(sheet);
             var last = await db.QuoteRevisions.Where(q => q.CompanyId == company && q.EnquiryId == e.Id)
                 .OrderByDescending(q => q.Revision).FirstOrDefaultAsync();
@@ -148,12 +149,16 @@ public static class Quotations
                 var warnings = check.Warnings;
                 if (!warnings.SequenceEqual(input.AcknowledgeStockShortages ?? []))
                     return Conflict("Stock warning changed or unconfirmed. Refresh and verify the current balance before approval.");
-                var email = Read(q).Recipient;
+                var reviewed = Read(q);
+                if (reviewed.Details is {} details && details.Buyer != DocumentSettings.Buyer(e.Customer!,
+                    await DocumentSettings.Addresses(db, e.CompanyId, [e.CustomerId])))
+                    return Conflict("Customer details changed. Create a new revision to include the updates.");
+                var email = reviewed.Recipient;
                 if (RevisionIssue(q, e) is {} issue) return Conflict(issue);
                 if (string.IsNullOrWhiteSpace(email) || input.ConfirmRecipient != email)
                     return Conflict("The confirmed email does not match this draft. Refresh and verify the recipient.");
                 if (!QuotePdf.Supported(Read(q)))
-                    return Conflict("PDF export currently requires printable English characters in customer, email and item fields.");
+                    return Conflict("PDF export currently requires printable English characters in company, customer, terms and item fields.");
                 if (warnings.Count > 0 || check.Notices.Count > 0)
                     db.Add(new TallyEntry {
                         CompanyId=company, Kind="QuoteWarning", SourceKey=q.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),

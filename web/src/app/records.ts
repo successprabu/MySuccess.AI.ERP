@@ -39,7 +39,10 @@ type Row = Record<string, unknown>;
       <form class="panel row" #form (submit)="$event.preventDefault(); save(form)">
         @for(f of page().fields; track f.key){
           <label>{{f.label}}
-            @if(f.type === 'select'){
+            @if(f.key === 'address'){
+              <textarea name="address" maxlength="1500" [value]="value(f) ?? ''"></textarea>
+              <small>Clear to use the approved Tally address if available.</small>
+            } @else if(f.type === 'select'){
               <select [name]="f.key">@for(o of f.options; track o){<option [selected]="value(f) === o">{{o}}</option>}</select>
             } @else if(f.type === 'checkbox'){
               <input [name]="f.key" type="checkbox" [checked]="editing() ? value(f) : true">
@@ -111,7 +114,7 @@ export class Records implements OnInit {
       const element = form.elements.namedItem(f.key) as HTMLInputElement;
       body[f.key] = f.type === 'checkbox' ? element.checked
         : f.type === 'number' ? element.valueAsNumber
-        : element.value.trim() || null;
+        : f.key === 'address' ? element.value.trim() : element.value.trim() || null;
     }
     const id = this.editing()?.['id'];
     this.busy.set(true);

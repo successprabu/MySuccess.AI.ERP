@@ -47,3 +47,8 @@ Close Tally and wait for a failed cycle. Verify Offline and unchanged previous s
 3. Check quantities and date, confirm and prepare the draft. Review the quote below the email. Acknowledge any shortage, verify the recipient, rates, tax and validity, then approve.
 4. Prepare email with PDF downloads an unsent .eml with the approved attachment. Use a compatible desktop client. For Gmail in a browser, download the approved PDF, open Compose in Gmail and attach the PDF manually. Check the sending account, recipient and revision before sending. ERP does not send or track delivery.
 5. For several products use Product mapping. Filter by status, select rows or select page suggestions, then verify the list before applying up to 50 at once. Each row saves independently. Review failed names before retrying. Remap by choosing another eligible SKU. Unlink removes only the link and price approval. Link history shows the latest 20 changes per item.
+
+## Company information and terms
+Open General as an administrator. Check the business name and enter GSTIN, contact details and address. Enter shared terms once and optional defaults by document type. New quotations include both, plus any additional terms entered under Prepare draft or Change terms. Create a revision to update older quotes. Use printable English for PDFs.
+
+Customers use the last approved Tally address unless you enter a billing address in ERP. Clear that field to follow Tally again. In Tally finance, open Vouchers and expand a purchase order, sales order or invoice to save additional conditions locally. The first save retains the defaults. No entry is posted to Tally.

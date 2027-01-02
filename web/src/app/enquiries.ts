@@ -1,9 +1,11 @@
+import {Contact,ContactCard} from './general';
 import type {Buyer, Product, Stock} from './mail-review';
 import { Component, OnInit, computed, input, output, signal } from '@angular/core';
 import { MailInbox } from './mail-inbox';
 import { api, day, ist } from './api';
 
 export interface Enquiry {
+  buyer:Contact;
   id: number;
   customer: string;
   source: string;
@@ -17,7 +19,7 @@ interface Suggestion {productId:number; quantity:number}
 
 @Component({
   selector: 'erp-enquiries',
-  imports: [MailInbox],
+  imports:[ContactCard,MailInbox],
   template: `
     <h1>Enquiries</h1>
     <p>Email enquiries can be matched, approved and shared here. For manual enquiries, set the status to Open and continue in Quotations.</p>
@@ -65,7 +67,7 @@ interface Suggestion {productId:number; quantity:number}
         <tr><th>Customer</th><th>Items</th><th>Source</th><th>Required by</th><th>Received (IST)</th><th>Status</th></tr>
         @for(e of rows(); track e.id){
           <tr>
-            <td>#{{e.id}} · {{e.customer}}@if(e.notes){<br><small>{{e.notes}}</small>}</td>
+            <td>#{{e.id}} · <erp-contact [party]="e.buyer"/>@if(e.notes){<br><small>{{e.notes}}</small>}</td>
             <td>@for(l of e.lines; track $index){<div>{{l.sku}} x {{l.quantity}} {{l.unit}}</div>}</td>
             <td>{{e.source}}</td>
             <td>{{e.requiredBy ? day(e.requiredBy) : 'Not given'}}</td>

@@ -1,9 +1,10 @@
+import {Contact,ContactCard} from './general';
 import {ProductLinks, LinkResult} from './product-links';
 import {Component, computed, input, output, signal} from '@angular/core';
 import {api, inr} from './api';
 import type {Entry} from './mail-inbox';
 
-export interface Buyer {id:number;name:string;email?:string|null;isActive:boolean}
+export interface Buyer extends Contact {id:number;name:string;email?:string|null;isActive:boolean}
 export interface Stock {id:number;productId?:number|null;name:string;unit:string;quantity:number|null;mapping?:string}
 export interface Product {id:number;name:string;sku:string;unit:string;price:number;isActive:boolean}
 export interface Decision {
@@ -13,7 +14,7 @@ export interface Decision {
 const norm=(s?:string|null)=>s?.trim().toLowerCase() || '';
 
 @Component({
-  selector:'erp-mail-review', imports:[ProductLinks],
+  selector:'erp-mail-review', imports:[ContactCard,ProductLinks],
   styles:[`
     dialog{width:min(840px,96vw);max-height:90dvh;border:0;border-radius:16px;padding:20px;color:#16344b}dialog::backdrop{background:#102b46a8}dialog .close{float:right;position:sticky;top:0;z-index:2} :host{display:block;margin-bottom:12px}
     .block{padding:16px;background:#f6f9fc;border:1px solid #dfe7ee;border-radius:12px;margin-bottom:12px}
@@ -60,7 +61,7 @@ const norm=(s?:string|null)=>s?.trim().toLowerCase() || '';
             I verified that this sender represents the selected customer. Save this link when the draft succeeds. The primary email stays unchanged.</label>
         }
       }
-      @if(recipient();as customer){<small>Quotation recipient · {{customer.email}}</small>}
+      @if(recipient();as customer){<small>Quotation recipient</small><erp-contact [party]="customer"/>}
     </div>
     <form #form (submit)="$event.preventDefault(); submit(form)">
       <div class="block">

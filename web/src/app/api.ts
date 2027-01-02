@@ -17,13 +17,13 @@ export function setToken(value: string) {
 
 export async function api<T = void>(path: string, method = 'GET', body?: unknown): Promise<T> {
   const headers: Record<string, string> = {};
-  if (body) headers['Content-Type'] = 'application/json';
+  if (body) headers['Content-Type'] = body instanceof File ? 'application/pdf' : 'application/json';
   if (token()) headers['Authorization'] = `Bearer ${token()}`;
   if (token() && activeCompany && sessionStorage.getItem('erp-company') === activeCompany)
     headers['X-Erp-Company'] = activeCompany;
   let response: Response;
   try {
-    response = await fetch(origin + path, {method, headers, body: body ? JSON.stringify(body) : undefined});
+    response = await fetch(origin + path, {method, headers, body: body instanceof File ? body : body ? JSON.stringify(body) : undefined});
   } catch {
     throw Error('Could not reach the server. Check your connection and try again.');
   }

@@ -72,6 +72,8 @@ internal static class Briefs
                 y.CompanyId==company && y.EnquiryId==x.EnquiryId && y.Revision>x.Revision));
             parts.Add($"Enquiries today {await enquiries.CountAsync(x=>x.ReceivedAtUtc>=utc)}, open {await enquiries.CountAsync(x=>x.Status==EnquiryStatus.Open)}");
             parts.Add($"Quotes approved today {await quotes.CountAsync(x=>x.Approved==true && x.ReviewedUtc>=utc)}, pending review {pending}");
+            var orders=db.TallyEntries.Where(x=>x.CompanyId==company && x.Kind=="CustomerPO");
+            parts.Add($"Sales orders pending {await orders.CountAsync(x=>x.Accepted=="Pending")}, approved {await orders.CountAsync(x=>x.Accepted=="Approved")}");
             if(pending>0) parts.Add("Next step - review pending quotations.");
         }
         if(role is "MD" or "Manager" or "Warehouse")

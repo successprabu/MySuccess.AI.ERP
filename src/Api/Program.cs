@@ -56,6 +56,8 @@ builder.Services.AddRateLimiter(options =>
 
 if (hasDatabase)
 {
+    builder.Services.AddHttpClient("OrderPdf").ConfigurePrimaryHttpMessageHandler(() =>
+        new HttpClientHandler { AllowAutoRedirect=false });
     builder.Services.AddScoped<AccountingProfile>();
     builder.Services.AddDbContext<ErpDb>(o => o.UseSqlServer(connection, sql => sql.EnableRetryOnFailure()));
     builder.Services.AddAuthentication(IdentityConstants.BearerScheme)
@@ -92,6 +94,7 @@ if (hasDatabase)
     app.Use(async (context, next) =>
     {
         if (context.Request.Path.StartsWithSegments("/api/tally") || context.Request.Path.StartsWithSegments("/api/quotations") ||
+            context.Request.Path.StartsWithSegments("/api/purchase-orders") ||
             context.Request.Path.StartsWithSegments("/api/briefs") ||
             context.Request.Path.StartsWithSegments("/api/general") ||
             context.Request.Path.StartsWithSegments("/api/dashboard"))
@@ -157,6 +160,7 @@ if (hasDatabase)
     app.MapErp();
     app.MapMailAgent();
     app.MapBriefs();
+    app.MapOrders();
     try
     {
         using var scope = app.Services.CreateScope();

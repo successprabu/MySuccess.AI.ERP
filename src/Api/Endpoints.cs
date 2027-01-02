@@ -165,6 +165,7 @@ public static class Endpoints
                 products = await db.Products.CountAsync(x => x.CompanyId == company && x.IsActive),
                 byStatus = byStatus.Select(x => new { status = x.Status.ToString(), x.Count }),
                 seller = (await DocumentSettings.Get(db, company, config)).Seller,
+                orders = await Orders.Counts(db, company),
                 recent = await Summaries(db, company, 5),
                 tallyStatus = await TallyPilotRoutes.StockStatus(db,company,config),
                 tallyLastSyncUtc = lastSync is null ? (DateTime?)null : DateTime.SpecifyKind(lastSync.Value, DateTimeKind.Utc)

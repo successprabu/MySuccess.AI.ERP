@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict');
-const wf=require('../automation/n8n/WF-01-gmail.json');
+const wf=require('../automation/n8n/'+(process.argv[2]||'WF-01-gmail.json'));
 assert.equal(wf.active,false);
 assert.ok(wf.nodes.every(n=>!n.credentials));
 const params=name=>wf.nodes.find(n=>n.name===name).parameters;
@@ -25,6 +25,14 @@ assert.equal(result.mailbox,'test@example.com');
 assert.equal(normalize({error:'timeout'}).extraction,null);
 assert.equal(normalize(ai({...test,requiredBy:'2027-02-30'})).extraction,null);
 assert.equal(normalize(ai({...test,lines:[{...test.lines[0],evidence:'fabricated'}]})).extraction,null);
+if(process.argv[2]){
+  const purchase={number:'PO-1',orderDate:null,delivery:null,items:[]};
+  assert.ok(request.text.format.schema.properties.intent.enum.includes('purchase_order'));
+  const result=normalize(ai({intent:'purchase_order',purchase}));
+  assert.equal(result.extraction.purchase.number,'PO-1');
+  assert.equal(result.extraction.needsReview,true);
+  assert.ok(!params('Test RFQs').filters.q.includes('label:'));
+}
 src.payload.filename='file.pdf';
 const attachment=run('Read plain text',src,links);
 assert.equal(attachment.extract,false);

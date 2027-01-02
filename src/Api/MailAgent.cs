@@ -16,7 +16,7 @@ public record MailSettings([Required,EmailAddress,StringLength(200)] string Mail
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public record MailLine(string Sku, decimal Quantity, string Unit, string Evidence);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public record MailExtraction(string Intent, bool NeedsReview, DateOnly? RequiredBy, MailLine[] Lines);
+public record MailExtraction(string Intent, bool NeedsReview, DateOnly? RequiredBy, MailLine[] Lines, PurchaseHint? Purchase = null);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public record IncomingMail([Required,StringLength(200)] string Mailbox, [Required,StringLength(160)] string MessageId,
     [Required,StringLength(254)] string Sender, [Required,StringLength(6000)] string Text,
@@ -125,6 +125,18 @@ public static class MailAgent
                 if(!Live(key)) return Error("Configure a test mailbox first.");
                 return await Receive(input,key!,db,config,true);
             })).RequireAuthorization(p=>p.RequireRole(Roles.Admin));
+        sales.MapPost("/{id:int}/purchase", (int id, ClaimsPrincipal user,ErpDb db)=>
+            TallyPilotRoutes.Atomic(db,async ()=>{
+                var row=await Inbox(db,user.CompanyId()).SingleOrDefaultAsync(x=>x.Id==id);
+                if(row==null)return Results.NotFound();
+                var r=Read<Receipt>(row.Payload);
+                if(r.Simulation || r.Result is not ("Review" or "Purchase"))return Error("Already handled or simulated.");
+                bool route=r.Result=="Review";
+                row.Accepted=route?"Purchase":null;
+                row.Payload=JsonSerializer.Serialize(r with {Result=route?"Purchase":"Review",ReviewedBy=Actor(user),
+                    ReviewedAt=DateTime.UtcNow,Reason=route?"Open Orders to review this PO.":"Returned to email review."});
+                return Results.NoContent();
+            }));
         sales.MapPost("/{id:int}/review", (int id, MailDecision input, ClaimsPrincipal user, ErpDb db,AccountingProfile config) =>
             TallyPilotRoutes.Atomic(db,async ()=>{
                 var company=user.CompanyId();
@@ -154,7 +166,7 @@ public static class MailAgent
     {
         var policy=Read<MailPolicy>(key.Payload);
         if(!string.Equals(policy.Settings.Mailbox,input.Mailbox,StringComparison.OrdinalIgnoreCase)) return Results.Unauthorized();
-        if(input.Extraction?.Lines?.Length>50 || input.Text.Length>6000 || string.IsNullOrWhiteSpace(input.MessageId))
+        if(input.Extraction?.Purchase?.Items?.Length>100 || (input.Extraction?.Purchase!=null && JsonSerializer.Serialize(input.Extraction.Purchase).Length>20000) || input.Extraction?.Lines?.Length>50 || input.Text.Length>6000 || string.IsNullOrWhiteSpace(input.MessageId))
             return Results.BadRequest();
         var company=key.CompanyId;
         var source=Hash((simulation?"sim:":"gmail:")+key.SourceKey+":"+input.MessageId);
@@ -169,7 +181,12 @@ public static class MailAgent
         var row=new TallyEntry {CompanyId=company,Kind=Event,SourceKey=source,Stamp=DateTime.UtcNow,Payload=""};
         var r=new Receipt(input,"Review","Check the original message and enter verified lines.",Simulation:simulation);
         var a=input.Extraction;
-        if(input.HasAttachments) r=r with {Reason="Attachment or incomplete body. Inspect separately."};
+        if(!simulation && a?.Intent=="purchase_order")
+        {
+            row.Accepted="Purchase";
+            r=r with {Result="Purchase",Reason="Open Orders to compare this PO with an approved quotation."};
+        }
+        else if(input.HasAttachments) r=r with {Reason="Attachment or incomplete body. Inspect separately."};
         else if(!policy.Settings.AutoDraft) r=r with {Reason="Manual review enabled."};
         else if(a is {Intent:"enquiry",NeedsReview:false,Lines:{Length:>0}} &&
             (a.RequiredBy==null || input.Text.Contains(a.RequiredBy.Value.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture))))

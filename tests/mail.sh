@@ -66,6 +66,13 @@ expect 403 POST "$alt_path/unlink/$CUSTOMER" "" "$VIEWER"
 expect 204 POST "$alt_path/unlink/$CUSTOMER" "" "$ADMIN"
 deliver 200 "$(jq -c '.messageId="alt-three"' <<<"$alternate")"
 expect 409 POST "/api/mail-agent/$(jq -er .id /tmp/mail-body)/review" "$pick" "$ADMIN"
+purchase_mail=$(jq -c '.messageId="purchase-1" | .text="PO-123" | .extraction={intent:"purchase_order",needsReview:true,lines:[],purchase:{number:"PO-123",items:[]}}' <<<"$incoming")
+deliver 200 "$purchase_mail"
+jq -e '.result=="Purchase" and .duplicate==false' /tmp/mail-body
+deliver 200 "$purchase_mail"
+jq -e '.duplicate==true' /tmp/mail-body
+expect 200 GET /api/purchase-orders "" "$ADMIN"
+jq -e '.inbox[0].message.extraction.purchase.number=="PO-123"' /tmp/body
 expect 204 POST /api/mail-agent/revoke "" "$ADMIN"
 deliver 401 "$incoming"
 echo "PASS mail draft, replay, evidence, sender, attachment, review and revocation"

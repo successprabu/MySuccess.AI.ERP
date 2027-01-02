@@ -87,6 +87,10 @@ interface Inbox {
             @if(admin() && r.alternateId){
               <button type="button" class="secondary" [disabled]="busy()" (click)="unlink(r)">Remove alternate sender link · #{{r.alternateId}}</button>
             }
+            @if(!r.simulation && (r.result==='Review' || r.result==='Purchase')){
+              <button class="secondary" [disabled]="busy()" (click)="routeOrder(r)">
+                {{r.result==='Review'?'Move to Orders as a PO':'Return to enquiry review'}}</button>
+            }
             @if(r.result==='Review'){
               @if(!r.message.hasAttachments && b.enabled){
                 @if(ready()){
@@ -178,5 +182,6 @@ export class MailInbox implements OnInit, OnDestroy {
   decide(r:Entry,decision:Decision){
     this.run(()=>api<void>(this.root+'/'+r.id+'/review','POST',{dismiss:false,...decision}),this.before,r.id);
   }
+  routeOrder(r:Entry){this.run(()=>api<void>(this.root+'/'+r.id+'/purchase','POST'),this.before,r.id);}
   dismiss(r:Entry){if(confirm('Close this message without drafting?')) this.run(()=>api<void>(this.root+'/'+r.id+'/review','POST',{dismiss:true}));}
 }

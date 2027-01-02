@@ -4,6 +4,7 @@ import { api, ist } from './api';
 import { Enquiry } from './enquiries';
 
 interface Summary {
+  orders?:{pending:number;approved:number;inbox:number};
   seller?:Contact;
   customers: number;
   products: number;
@@ -33,6 +34,11 @@ interface Summary {
       <div class="cards">
         <div class="panel"><small>Customers</small><strong>{{d.customers}}</strong></div>
         <div class="panel"><small>Products</small><strong>{{d.products}}</strong></div>
+        @if(d.orders;as o){
+          <div class="panel"><small>Incoming POs</small><strong>{{o.inbox}}</strong></div>
+          <div class="panel"><small>Sales orders pending</small><strong>{{o.pending}}</strong></div>
+          <div class="panel"><small>Approved sales orders</small><strong>{{o.approved}}</strong></div>
+        }
         @for(s of statuses; track s){
           <div class="panel"><small>{{s}} enquiries</small><strong>{{count(d, s)}}</strong></div>
         }

@@ -45,10 +45,37 @@ public static class Quotations
             new PricedItem(l.Product!.Sku, l.Product.Name, l.Product.Unit, l.Quantity, l.Product.Price)).ToArray());
     }
 
-    private static bool Current(QuoteRevision q, Enquiry e)
+    // Mail quantities can be 50 in the snapshot and 50.000 after SQL reload.
+    // Compare exact JSON values, including totals and line order, without rounding.
+    private static bool SameSnapshot(QuoteRevision saved, QuoteSheet fresh) =>
+        JsonElement.DeepEquals(JsonSerializer.Deserialize<JsonElement>(saved.Snapshot),
+            JsonSerializer.SerializeToElement(fresh));
+
+    private static string? RevisionIssue(QuoteRevision q, Enquiry e)
     {
         var sheet = Read(q);
-        return sheet.ValidUntil >= Today && q.Snapshot == JsonSerializer.Serialize(Price(e, sheet.ValidUntil, sheet.TaxPercent));
+        if (sheet.ValidUntil < Today)
+            return "This quotation expired. Choose a new validity date and create a new revision.";
+        var fresh = Price(e, sheet.ValidUntil, sheet.TaxPercent);
+        if (fresh == null)
+            return "Check that the customer and products are active and have valid quantities, units and prices.";
+        if (string.IsNullOrWhiteSpace(fresh.Recipient) || sheet.Recipient != fresh.Recipient)
+            return "The customer email is missing or has changed. Verify it in Customers and create a new revision.";
+        if (sheet.Customer != fresh.Customer)
+            return "The customer name changed. Verify the customer and create a new revision.";
+        if (SameSnapshot(q, fresh)) return null;
+        if (sheet.Items.Length != fresh.Items.Length)
+            return "The list of products changed. Review the enquiry and create a new revision.";
+        for (var i = 0; i < sheet.Items.Length; i++)
+        {
+            var before = sheet.Items[i];
+            var after = fresh.Items[i];
+            if (before == after) continue;
+            var field = before.Sku != after.Sku || before.Name != after.Name ? "product" :
+                before.Unit != after.Unit ? "unit" : before.Quantity != after.Quantity ? "quantity" : "rate";
+            return $"{before.Sku}: the {field} changed. Check the enquiry and create a new revision.";
+        }
+        return "The quotation totals or stored details changed. Review the figures and create a new revision.";
     }
 
     public static void MapQuotations(this RouteGroupBuilder api)
@@ -89,7 +116,7 @@ public static class Quotations
             var snapshot = JsonSerializer.Serialize(sheet);
             var last = await db.QuoteRevisions.Where(q => q.CompanyId == company && q.EnquiryId == e.Id)
                 .OrderByDescending(q => q.Revision).FirstOrDefaultAsync();
-            if (last != null && last.Revision == input.PreviousRevision + 1 && last.Snapshot == snapshot)
+            if (last != null && last.Revision == input.PreviousRevision + 1 && SameSnapshot(last, sheet))
                 return Results.Ok(View(last));
             if ((last?.Revision ?? 0) != input.PreviousRevision)
                 return Conflict("Another revision exists. Refresh the quotation.");
@@ -121,8 +148,9 @@ public static class Quotations
                 if (!warnings.SequenceEqual(input.AcknowledgeStockShortages ?? []))
                     return Conflict("Stock warning changed or unconfirmed. Refresh and verify the current balance before approval.");
                 var email = Read(q).Recipient;
-                if (string.IsNullOrWhiteSpace(email) || input.ConfirmRecipient != email || !Current(q, e))
-                    return Conflict("Verify the customer email, current prices and validity. Create a fresh revision if needed.");
+                if (RevisionIssue(q, e) is {} issue) return Conflict(issue);
+                if (string.IsNullOrWhiteSpace(email) || input.ConfirmRecipient != email)
+                    return Conflict("The confirmed email does not match this draft. Refresh and verify the recipient.");
                 if (!QuotePdf.Supported(Read(q)))
                     return Conflict("PDF export currently requires printable English characters in customer, email and item fields.");
                 if (warnings.Count > 0)
@@ -146,7 +174,7 @@ public static class Quotations
             var q = await db.QuoteRevisions.AsNoTracking().SingleOrDefaultAsync(x => x.CompanyId == company && x.Id == id);
             if (q == null) return Results.NotFound();
             var e = await Find(db, company, q.EnquiryId);
-            if (q.Approved != true || e?.Status != EnquiryStatus.Quoted || !Current(q, e) ||
+            if (q.Approved != true || e?.Status != EnquiryStatus.Quoted || RevisionIssue(q, e) != null ||
                 await db.QuoteRevisions.AnyAsync(x => x.CompanyId == company && x.EnquiryId == q.EnquiryId && x.Revision > q.Revision))
                 return Conflict("Download requires the current, unexpired approved revision and unchanged customer and prices.");
             var key=q.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);

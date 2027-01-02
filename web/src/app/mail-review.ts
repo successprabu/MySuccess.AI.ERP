@@ -3,6 +3,7 @@ import {api, inr} from './api';
 import type {Entry} from './mail-inbox';
 
 export interface Buyer {id:number;name:string;email?:string|null;isActive:boolean}
+export interface Stock {id:number;productId?:number|null;name:string;unit:string;quantity:number|null;mapping?:string}
 export interface Product {id:number;name:string;sku:string;unit:string;price:number;isActive:boolean}
 export interface Decision {
   customerId:number; verifyAlternate:boolean; requiredBy:string|null;
@@ -69,7 +70,14 @@ const norm=(s?:string|null)=>s?.trim().toLowerCase() || '';
               <select required [name]="'p'+i" #product (change)="line.id=+product.value; confirmed.checked=false">
                 <option value="">Choose ERP product</option>
                 @for(p of products();track p.id){
-                  <option [value]="p.id" [selected]="line.id===p.id">{{p.sku}} · {{p.name}} ({{p.unit}})</option>
+                  <option [value]="p.id" [selected]="line.id===p.id">{{p.sku}} · {{p.name}} ({{p.unit}}) · {{balance(p.id)}}</option>
+                }
+                @if(unlinked().length){
+                  <optgroup label="Tally items awaiting ERP mapping">
+                    @for(s of unlinked();track s.id){
+                      <option disabled>{{s.name}} · {{s.quantity ?? 'Unknown'}} {{s.unit}} · {{s.mapping || 'Not linked'}}</option>
+                    }
+                  </optgroup>
                 }
               </select>
             </label>
@@ -78,16 +86,22 @@ const norm=(s?:string|null)=>s?.trim().toLowerCase() || '';
             <button type="button" class="secondary" [disabled]="rows.length===1" (click)="rows.splice(i,1);confirmed.checked=false">Remove</button>
           </div>
           @if(find(line.id); as p){
+            @if(linked().get(p.id);as s){
+              @if(s.quantity!=null && s.quantity<0){
+                <div class="warn" role="status">Negative stock: {{s.quantity}} {{s.unit}}. You can quote subject to replenishment. Update Tally before dispatch.</div>
+              }
+            }
             <small class="hint">Listed price · {{p.price>0 ? money(p.price) : 'Needs review'}} / {{p.unit}}
             @if(line.unit && !sameUnit(line.unit,p.unit)){<strong class="warn"> · Unit changed. Verify quantity manually. No conversion applied.</strong>}</small>
           } @else {<small class="hint">Match the requested item to an active SKU. Check the original email above.</small>}
         }
         <button type="button" class="secondary" [disabled]="rows.length>=50" (click)="rows.push(blank());confirmed.checked=false">+ Add item</button>
-        <small class="hint">Stock and price approval are checked when you prepare the draft.</small>
+        <small class="hint">Balances are from the last sync. The server checks stock and prices again when drafting.
+          For unavailable items, an admin must link the product under Tally sync → Products and stock → Review.</small>
         @if(admin()){
           <div class="row">
             <button type="button" class="secondary" (click)="navigate.emit('Products')">Review product prices</button>
-            <button type="button" class="secondary" (click)="navigate.emit('Tally sync')">Review Tally prices</button>
+            <button type="button" class="secondary" (click)="navigate.emit('Tally sync')">Link products in Tally sync</button>
           </div>
         } @else {<small>Ask an administrator to review missing or expired prices.</small>}
       </div>
@@ -104,6 +118,14 @@ export class MailReview {
   entry=input.required<Entry>();
   customers=input.required<Buyer[]>();
   products=input.required<Product[]>();
+  stock=input.required<Stock[]>();
+  linked=computed(()=>new Map(this.stock().filter(s=>s.productId!=null).map(s=>[s.productId!,s])));
+  unlinked=computed(()=>this.stock().filter(s=>!s.productId || s.mapping==='Inactive'));
+  balance(id:number){
+    const s=this.linked().get(id);
+    if(!s) return 'No Tally link shown';
+    return (s.mapping==='Linked' ? 'Tally' : 'Needs review')+' · '+(s.quantity ?? 'Unknown')+' '+s.unit;
+  }
   admin=input.required<boolean>();
   busy=input.required<boolean>();
   checking=input.required<boolean>();

@@ -27,3 +27,11 @@ The installed connector normally checks every five minutes. It retries failed re
 ## Test
 
 Close Tally and wait for a failed cycle. Verify Offline and unchanged previous successful times. Reopen the test company and verify Online after a successful retry. Stop the connector for over ten minutes to test silence, then restart it. Verify quantity shortage and changed prices block both draft and approval. Sign out and back in to test the optional shortcut. Test with fictional data only.
+
+## Link a product and quote against negative stock
+
+1. In the correct company, check the ERP link and SKU in Tally stock. For example, a Tally item Cement with unit Bag needs an ERP product with exactly that unit.
+2. An admin opens Tally sync, selects Products and stock, searches by Tally name and selects Review. Choose the existing ERP record, or Create a new record and enter a unique SKU. Confirm the approved price and select Apply to ERP. This updates the ERP product name and price. It does not edit Tally.
+3. Reopen Enquiries to reload the product list. Match products shows the last observed balances. Unlinked Tally items are informational until approved. Never substitute a similarly named item or assume a unit conversion.
+4. A verified negative balance is an exception for quoting only. In Quotations, review the warning, confirm the recipient and acknowledge the balance before approval. Refresh if stock changes. The PDF includes a replenishment condition without exposing internal quantities. Share the approved PDF manually with the verified recipient. No automatic mail is sent.
+5. Record receipts in Tally, then sync. Refresh the quotation to see the current balance. The existing approved PDF retains its original terms. A new revision requires approval. Unknown, stale, zero and insufficient positive balances still block new approvals.

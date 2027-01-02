@@ -8,7 +8,7 @@ using MySuccess.Domain;
 namespace MySuccess.Api;
 
 public record DraftQuote(int EnquiryId, int PreviousRevision, DateOnly ValidUntil, [Required] decimal? TaxPercent);
-public record ReviewQuote([Required] bool? Approve, string? ConfirmRecipient);
+internal record ReviewQuote([Required] bool? Approve, string? ConfirmRecipient, NegativeStock[]? AcknowledgeNegativeStock = null);
 
 public static class Quotations
 {
@@ -67,8 +67,9 @@ public static class Quotations
         {
             var enquiry = await Find(db,user.CompanyId(),id);
             if (enquiry == null) return Results.NotFound();
-            var reason = await TallyPilotRoutes.BlockReason(db,config,enquiry);
-            return Results.Ok(new { ready = reason == null, reason });
+            var warnings = new List<NegativeStock>();
+            var reason = await TallyPilotRoutes.BlockReason(db,config,enquiry,warnings);
+            return Results.Ok(new { ready = reason == null, reason, warnings });
         }).RequireAuthorization(p => p.RequireRole(Roles.Admin, Roles.Sales));
 
         routes.MapPost("/draft", (DraftQuote input, ClaimsPrincipal user, ErpDb db, AccountingProfile config) => Write(db, async () =>
@@ -81,7 +82,7 @@ public static class Quotations
             if (e == null) return Results.NotFound();
             if (e.Status is not (EnquiryStatus.Open or EnquiryStatus.Quoted))
                 return Conflict("Review and open this enquiry before drafting.");
-            if (await TallyPilotRoutes.BlockReason(db,config,e) is {} reason) return Conflict(reason);
+            if (await TallyPilotRoutes.BlockReason(db,config,e,[]) is {} reason) return Conflict(reason);
             var sheet = Price(e, input.ValidUntil, tax);
             if (sheet == null || sheet.Items.Any(i => i.Amount <= 0))
                 return Conflict("Check the active customer, product units and positive prices.");
@@ -115,12 +116,21 @@ public static class Quotations
                 return Conflict("Only the latest pending revision on an open enquiry can be reviewed.");
             if (input.Approve == true)
             {
-                if (await TallyPilotRoutes.BlockReason(db,config,e) is {} reason) return Conflict(reason);
+                var warnings = new List<NegativeStock>();
+                if (await TallyPilotRoutes.BlockReason(db,config,e,warnings) is {} reason) return Conflict(reason);
+                if (!warnings.SequenceEqual(input.AcknowledgeNegativeStock ?? []))
+                    return Conflict("Stock warning changed or unconfirmed. Refresh and verify the current balance before approval.");
                 var email = Read(q).Recipient;
                 if (string.IsNullOrWhiteSpace(email) || input.ConfirmRecipient != email || !Current(q, e))
                     return Conflict("Verify the customer email, current prices and validity. Create a fresh revision if needed.");
                 if (!QuotePdf.Supported(Read(q)))
                     return Conflict("PDF export currently requires printable English characters in customer, email and item fields.");
+                if (warnings.Count > 0)
+                    db.Add(new TallyEntry {
+                        CompanyId=company, Kind="QuoteWarning", SourceKey=q.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        Stamp=DateTime.UtcNow, Payload=JsonSerializer.Serialize(new { q.Id, q.Revision, warnings,
+                            actor=user.FindFirstValue(ClaimTypes.NameIdentifier) })
+                    });
                 e.Status = EnquiryStatus.Quoted;
             }
             q.Approved = input.Approve;
@@ -139,7 +149,9 @@ public static class Quotations
             if (q.Approved != true || e?.Status != EnquiryStatus.Quoted || !Current(q, e) ||
                 await db.QuoteRevisions.AnyAsync(x => x.CompanyId == company && x.EnquiryId == q.EnquiryId && x.Revision > q.Revision))
                 return Conflict("Download requires the current, unexpired approved revision and unchanged customer and prices.");
-            return Results.File(QuotePdf.Render(q, Read(q)), "application/pdf", $"Q-{q.EnquiryId}-R{q.Revision}.pdf");
+            var key=q.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var pendingStock=await db.TallyEntries.AnyAsync(x=>x.CompanyId==company && x.Kind=="QuoteWarning" && x.SourceKey==key);
+            return Results.File(QuotePdf.Render(q, Read(q), pendingStock), "application/pdf", $"Q-{q.EnquiryId}-R{q.Revision}.pdf");
         });
     }
 }

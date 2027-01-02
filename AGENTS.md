@@ -6,6 +6,17 @@ Build a multi-customer ERP. Tally is the first accounting adapter. Treat this as
 
 Start with email → structured enquiry → verified price/stock → approved quote PDF → test mailbox. Then add PO matching, packing, dispatch, invoices and collections. Keep live sending off by default. Do not create accounting entries, send external messages, deploy or migrate live data without explicit authorization. No Tally writes in this pilot.
 
+## Product direction: gradual adoption and AI automation
+
+Design MySuccess ERP so customers can start with one task and, over days or months, make it their main workspace for daily operations. Each new module should make the next task easier using work already completed.
+
+- Reuse each company's synced customers, products, balances, history and approved mappings. Keep stable IDs and source references. Never require a second migration, import or manual re-entry of data already synced and verified. Identify gaps and reconcile only missing or conflicting records.
+- Let each company adopt one workflow at a time. Carry details from enquiry through quotation, purchase order, packing, dispatch, invoicing and collections. Preserve edits, offer the next action in context and explain exceptions in plain language. Keep work available with saved data when Tally is offline.
+- Keep business logic independent of Tally and other accounting providers. During coexistence, document which system owns each record. Before changing ownership, reconcile balances and open transactions, obtain explicit approval and prevent duplicate postings or later syncs overwriting ERP-owned work. The pilot boundaries below still apply.
+- For every feature, identify repetitive steps to automate. Prioritize AI-assisted enquiry extraction, matching, quote preparation, PO comparison and follow-up drafts. Use deterministic ERP rules for quantities, pricing, due dates and alerts. Plan daily summaries of payments due, pending dispatches and important events through authorized email or WhatsApp channels.
+- Keep automation company-scoped, auditable and safe to retry. Show what was suggested and why, let users correct it and provide a manual path if AI or an integration is unavailable. Respect approval and sending controls.
+- During review, demonstrate how a returning user can finish the task with existing data, what manual effort was removed and what still needs human confirmation.
+
 ## Boundaries
 
 - Angular presents queues, document previews, revision differences, role-restricted approvals, exceptions and last successful sync per dataset. Show Asia/Kolkata dates and INR with Indian digit grouping. Store instants in UTC and business dates as dates.

@@ -9,6 +9,7 @@ import { Finance } from './app/finance';
 import { TallyPilot } from './app/tally-pilot';
 import { Dashboard } from './app/dashboard';
 import { Enquiries } from './app/enquiries';
+import { Orders } from './app/orders';
 import { Quotations } from './app/quotations';
 import { QuotePreview } from './app/quote-preview';
 import { Page, Records } from './app/records';
@@ -42,7 +43,7 @@ const pages: Record<string, Page> = {
 
 @Component({
   selector: 'erp-root',
-  imports: [General,SavedData,ProductLinks,Finance, TallyPilot, Dashboard, Enquiries, Quotations, QuotePreview, Records],
+  imports: [Orders,General,SavedData,ProductLinks,Finance, TallyPilot, Dashboard, Enquiries, Quotations, QuotePreview, Records],
   template: `
     <header>
       <strong class="brand"><img [src]="badge" width="38" height="42" alt=""> MySuccess <em>ERP</em></strong>
@@ -104,6 +105,7 @@ const pages: Record<string, Page> = {
             @switch(current()){
               @case('Dashboard'){<erp-dashboard />}
               @case('Enquiries'){<erp-enquiries [roles]="roles()" (navigate)="reviewPrices($event)" />}
+              @case('Orders'){<erp-orders [admin]="roles().includes('Admin')" />}
               @case('Quotations'){<erp-quotations [roles]="roles()" />}
               @case('Customers'){<erp-records [page]="pages['Customers']" [roles]="roles()" />}
               @case('Products'){<erp-records [page]="pages['Products']" [roles]="roles()" />}
@@ -143,7 +145,7 @@ class App {
   setup = signal(false);
   notice = signal('');
   badge = logo;
-  menu = computed(() => ['Dashboard', 'Enquiries', 'Quotations', 'Customers', 'Products', 'Tally stock',
+  menu = computed(() => ['Dashboard', 'Enquiries', 'Quotations', ...(this.roles().some(r=>r==='Admin'||r==='Sales')?['Orders']:[]), 'Customers', 'Products', 'Tally stock',
     ...(this.roles().includes('Admin') ? ['Product mapping', 'Tally sync', 'Tally finance', 'General', 'Users'] : [])]);
 
   constructor() {

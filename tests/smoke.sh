@@ -209,6 +209,7 @@ cmp /tmp/approved.pdf /tmp/body
 grep -aq 'subject to replenishment' /tmp/body
 echo "PASS negative stock acknowledgement, changed balance, recovery and stable PDF warning"
 grep -aq '^%PDF-' /tmp/body
+source tests/orders.sh
 expect 200 GET "/api/quotations?enquiryId=$ID" "" "$VIEWER"
 expect 200 PUT "/api/products/$PRODUCT" '{"sku":"M10","name":"Test bolt","unit":"Nos","price":11}' "$ADMIN"
 expect 409 GET "/api/quotations/$Q/pdf" "" "$ADMIN"
@@ -296,6 +297,10 @@ if [[ "${Tally__CloudTest:-}" == true ]]; then
   scoped() {
     test "$(curl -sS -o /tmp/scope -w '%{http_code}' -H "Authorization: Bearer $1" -H "X-Erp-Company: $2" "$BASE$3")" = "$4"
   }
+  scoped "$ADMIN" "$sibling" /api/purchase-orders 200
+  jq -e '.orders==[] and .inbox==[] and .quotes==[]' /tmp/scope
+  expect 404 POST "/api/purchase-orders/$so/review" "$approve_so" "$OTHER"
+  expect 404 POST /api/purchase-orders/validate "$po" "$OTHER"
   scoped "$ADMIN" "$sibling" /api/briefs 200
   jq -e ' .schedule.recipients==[] and .history==[] and .expires==null' /tmp/scope
   scoped "$ADMIN" "$sibling" /api/general 200

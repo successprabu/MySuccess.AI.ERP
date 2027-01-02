@@ -20,10 +20,10 @@ interface Suggestion {productId:number; quantity:number}
   imports: [MailInbox],
   template: `
     <h1>Enquiries</h1>
-    <p>Set a reviewed enquiry to Open, then select it in Quotations. Approval marks it Quoted.</p>
+    <p>Email enquiries can be matched, approved and shared here. For manual enquiries, set the status to Open and continue in Quotations.</p>
     @if(error()){<p role="alert">{{error()}}</p>}
     @if(canWrite()){
-      <erp-mail-inbox [admin]="roles().includes('Admin')" [customers]="customers()" [products]="products()" [stock]="stock()" [ready]="ready()" (created)="addBuyer($event)" (navigate)="navigate.emit($event)" (changed)="load()"/>
+      <erp-mail-inbox [roles]="roles()" (catalogue)="products.set($event.products);stock.set($event.stock)" [admin]="roles().includes('Admin')" [customers]="customers()" [products]="products()" [stock]="stock()" [ready]="ready()" (created)="addBuyer($event)" (navigate)="navigate.emit($event)" (changed)="load()"/>
       <form class="panel" #form (submit)="$event.preventDefault(); save(form)">
         <div class="row">
           <label>Customer<select name="customerId" required>

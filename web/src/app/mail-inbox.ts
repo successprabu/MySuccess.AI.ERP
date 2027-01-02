@@ -1,3 +1,5 @@
+import {Quotations} from './quotations';
+import type {LinkResult} from './product-links';
 import {MailReview, Buyer, Product, Stock, Decision} from './mail-review';
 import { Component, OnInit, OnDestroy, input, output, signal } from '@angular/core';
 import { api, ist } from './api';
@@ -15,7 +17,7 @@ interface Inbox {
 }
 
 @Component({
-  selector:'erp-mail-inbox', imports:[MailReview],
+  selector:'erp-mail-inbox', imports:[MailReview,Quotations],
   styles:[`
     .top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
     h2{margin:0}.badge{background:#e5f4ef;color:#075647;border-radius:15px;padding:4px 10px}
@@ -72,21 +74,23 @@ interface Inbox {
           }
         }
         @for(r of b.rows;track r.id){
-          <details>
+          <details #item (toggle)="expanded.set(item.open?r.id:expanded()===r.id?0:expanded())">
             <summary><span class="badge" [class.held]="r.result==='Review'">{{r.result}}</span>
              {{r.simulation?'Test · ':''}}{{r.message.sender}} · {{ist(r.stamp)}} IST
              @if(r.enquiryId){ · Enquiry #{{r.enquiryId}} · Draft #{{r.quoteId}}}
             </summary>
             <small>Message {{r.message.messageId}}</small>
             <pre>{{r.message.text}}</pre>
-            <p>{{r.reason}}</p>
+            @if(r.enquiryId && r.quoteId){
+              @if(expanded()===r.id){<erp-quotations [roles]="roles()" [initialId]="r.enquiryId" (reviewed)="changed.emit()" />} @else {<button (click)="expanded.set(r.id)">Review quotation</button>}
+            } @else {<p>{{r.reason}}</p>}
             @if(admin() && r.alternateId){
               <button type="button" class="secondary" [disabled]="busy()" (click)="unlink(r)">Remove alternate sender link · #{{r.alternateId}}</button>
             }
             @if(r.result==='Review'){
               @if(!r.message.hasAttachments && b.enabled){
                 @if(ready()){
-                  <erp-mail-review [entry]="r" [admin]="admin()" [customers]="customers()" [products]="products()" [stock]="stock()"
+                  <erp-mail-review (catalogue)="catalogue.emit($event)" [entry]="r" [admin]="admin()" [customers]="customers()" [products]="products()" [stock]="stock()"
                     [busy]="busy()" [checking]="checking()===r.id" (created)="created.emit($event)"
                     (review)="decide(r,$event)" (navigate)="navigate.emit($event)" />
                   @if(reviewError(); as issue){
@@ -111,6 +115,9 @@ export class MailInbox implements OnInit, OnDestroy {
   products=input.required<Product[]>();
   stock=input.required<Stock[]>();
   ready=input.required<boolean>();
+  expanded=signal(0);
+  catalogue=output<LinkResult>();
+  roles=input.required<string[]>();
   created=output<Buyer>();
   navigate=output<string>();
   admin=input.required<boolean>();

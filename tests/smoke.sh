@@ -99,6 +99,29 @@ for kind in Customer Product; do
   expect 403 POST "/api/tally/pilot/$row/accept" "$data" "$VIEWER"
   expect 204 POST "/api/tally/pilot/$row/accept" "$data" "$ADMIN"
 done
+links=/api/tally/pilot/product-links
+expect 403 GET "$links" "" "$VIEWER"
+expect 200 GET "$links" "" "$ADMIN"
+jq -e --argjson id "$PRODUCT" '.stock[0].productId==$id and .stock[0].current' /tmp/body
+unlink=$(jq -c '{stamp,previousProductId:.targetId,unlink:true}' <<<"$data")
+expect 403 POST "/api/tally/pilot/$row/accept" "$unlink" "$VIEWER"
+expect 409 POST "/api/tally/pilot/$row/accept" "$(jq '.previousProductId=-1' <<<"$unlink")" "$ADMIN"
+expect 204 POST "/api/tally/pilot/$row/accept" "$unlink" "$ADMIN"
+expect 409 POST "/api/tally/pilot/$row/accept" "$unlink" "$ADMIN"
+expect 200 GET "$links" "" "$ADMIN"
+jq -e '.stock[0].productId==null and (.stock[0].current|not)' /tmp/body
+expect 204 POST "/api/tally/pilot/$row/accept" "$data" "$ADMIN"
+expect 200 GET "$links/$row/history" "" "$ADMIN"
+jq -e '.[1].change.action=="Unlink" and .[0].change.action=="Link"' /tmp/body
+expect 403 GET "$links/$row/history" "" "$VIEWER"
+expect 201 POST /api/products '{"sku":"ALT","name":"Other bolt","unit":"Nos","price":10}' "$ADMIN"
+alt=$(jq .id /tmp/body)
+remap=$(jq -c --argjson alt "$alt" '.previousProductId=.targetId|.targetId=$alt' <<<"$data")
+expect 204 POST "/api/tally/pilot/$row/accept" "$remap" "$ADMIN"
+expect 409 POST "/api/tally/pilot/$row/accept" "$data" "$ADMIN"
+expect 204 POST "/api/tally/pilot/$row/accept" "$(jq -c --argjson alt "$alt" '.previousProductId=$alt' <<<"$data")" "$ADMIN"
+expect 200 GET "$links/$row/history" "" "$ADMIN"
+jq -e --argjson id "$PRODUCT" --argjson alt "$alt" '.[0].change | .action=="Remap" and .previous==$alt and .TargetId==$id' /tmp/body
 expect 200 GET /api/products "" "$ADMIN"
 jq -e '[.[]|select(.sku=="M10" and .price==10)]|length==1' /tmp/body
 expect 200 GET /api/customers "" "$ADMIN"
@@ -234,6 +257,9 @@ if [[ "${Tally__CloudTest:-}" == true ]]; then
   OTHER=$(login second@example.com 'Other-Test-123!')
   expect 200 GET /api/auth/companies "" "$ADMIN"
   jq -e '(.companies|length)==2' /tmp/body
+  expect 200 GET "$links" "" "$OTHER"
+  jq -e '.products==[] and .stock==[]' /tmp/body
+  expect 404 GET "$links/$row/history" "" "$OTHER"
   expect 200 GET /api/auth/companies "" "$OTHER"
   jq -e '(.companies|length)==1' /tmp/body
   sibling=33333333-3333-3333-3333-333333333333

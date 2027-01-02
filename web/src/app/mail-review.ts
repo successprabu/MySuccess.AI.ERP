@@ -1,3 +1,4 @@
+import {ProductLinks, LinkResult} from './product-links';
 import {Component, computed, input, output, signal} from '@angular/core';
 import {api, inr} from './api';
 import type {Entry} from './mail-inbox';
@@ -12,9 +13,9 @@ export interface Decision {
 const norm=(s?:string|null)=>s?.trim().toLowerCase() || '';
 
 @Component({
-  selector:'erp-mail-review',
+  selector:'erp-mail-review', imports:[ProductLinks],
   styles:[`
-    :host{display:block;margin-bottom:12px}
+    dialog{width:min(840px,96vw);max-height:90dvh;border:0;border-radius:16px;padding:20px;color:#16344b}dialog::backdrop{background:#102b46a8}dialog .close{float:right;position:sticky;top:0;z-index:2} :host{display:block;margin-bottom:12px}
     .block{padding:16px;background:#f6f9fc;border:1px solid #dfe7ee;border-radius:12px;margin-bottom:12px}
     h3{font-size:16px;margin:0 0 10px}p{margin:6px 0 12px}
     .line{display:grid;grid-template-columns:minmax(0,1fr) 110px 110px auto;gap:10px;align-items:end}
@@ -72,20 +73,19 @@ const norm=(s?:string|null)=>s?.trim().toLowerCase() || '';
                 @for(p of products();track p.id){
                   <option [value]="p.id" [selected]="line.id===p.id">{{p.sku}} · {{p.name}} ({{p.unit}}) · {{balance(p.id)}}</option>
                 }
-                @if(unlinked().length){
-                  <optgroup label="Tally items awaiting ERP mapping">
-                    @for(s of unlinked();track s.id){
-                      <option disabled>{{s.name}} · {{s.quantity ?? 'Unknown'}} {{s.unit}} · {{s.mapping || 'Not linked'}}</option>
-                    }
-                  </optgroup>
-                }
               </select>
             </label>
             <label>Quantity<input type="number" [name]="'q'+i" required step="0.001" min="0.001" max="1000000000" #qty [value]="line.quantity" (input)="line.quantity=+qty.value;confirmed.checked=false"></label>
             <label>Unit<input readonly [value]="find(line.id)?.unit || '—'"></label>
             <button type="button" class="secondary" [disabled]="rows.length===1" (click)="rows.splice(i,1);confirmed.checked=false">Remove</button>
           </div>
+          @if(admin()){
+            <button type="button" class="secondary" [disabled]="busy()" title="Link or create a product without leaving this enquiry"
+              (click)="editing=i;confirmed.checked=false;picker.showModal()">
+              {{linked().has(line.id)?'Review link & price':'Find & link Tally item'}}</button>
+          }
           @if(find(line.id); as p){
+            @if(!linked().has(p.id)){<small class="warn">{{admin()?'Link this product to Tally before drafting.':'Ask your admin to link this product.'}}</small>}
             @if(linked().get(p.id);as s){
               @if(s.quantity!=null && s.quantity<requested(p.id)){
                 <div class="warn" role="status">Stock shortage. Tally balance {{s.quantity}} {{s.unit}}, requested {{requested(p.id)}} {{s.unit}}. You can quote subject to replenishment. Update Tally before dispatch.</div>
@@ -97,13 +97,7 @@ const norm=(s?:string|null)=>s?.trim().toLowerCase() || '';
         }
         <button type="button" class="secondary" [disabled]="rows.length>=50" (click)="rows.push(blank());confirmed.checked=false">+ Add item</button>
         <small class="hint">Balances are from the last sync. The server checks stock and prices again when drafting.
-          For unavailable items, an admin must link the product under Tally sync → Products and stock → Review.</small>
-        @if(admin()){
-          <div class="row">
-            <button type="button" class="secondary" (click)="navigate.emit('Products')">Review product prices</button>
-            <button type="button" class="secondary" (click)="navigate.emit('Tally sync')">Link products in Tally sync</button>
-          </div>
-        } @else {<small>Ask an administrator to review missing or expired prices.</small>}
+          Verify units before quoting. No automatic unit conversion.</small>
       </div>
       <label>Requested delivery date<input name="date" type="date" [value]="entry().message.extraction?.requiredBy || ''" (input)="confirmed.checked=false"></label>
       <label class="check"><input #confirmed type="checkbox" required> I verified the sender, recipient, products, quantities, units and date.</label>
@@ -112,6 +106,13 @@ const norm=(s?:string|null)=>s?.trim().toLowerCase() || '';
         {{checking() ? 'Checking request…' : 'Check and prepare draft'}}
       </button>
     </form>
+    <dialog (cancel)="$event.preventDefault(); ifIdle(picker)" #picker aria-label="Link a Tally item" (close)="editing=-1">
+      @if(editing>=0){
+        <button class="secondary close" type="button" [disabled]="links.busy()" (click)="picker.close()">Close</button>
+        <erp-links #links [single]="true" [query]="find(rows[editing].id)?.name || rows[editing].sku"
+          (saved)="mapped($event);picker.close()" />
+      }
+    </dialog>
   `
 })
 export class MailReview {
@@ -120,7 +121,13 @@ export class MailReview {
   products=input.required<Product[]>();
   stock=input.required<Stock[]>();
   linked=computed(()=>new Map(this.stock().filter(s=>s.productId!=null).map(s=>[s.productId!,s])));
-  unlinked=computed(()=>this.stock().filter(s=>!s.productId || s.mapping==='Inactive'));
+  ifIdle(picker:HTMLDialogElement){if(!picker.querySelector(".close:disabled")) picker.close();}
+  editing=-1;
+  catalogue=output<LinkResult>();
+  mapped(result:LinkResult){
+    this.catalogue.emit(result);
+    if(this.editing>=0)this.rows[this.editing].id=result.productId;
+  }
   requested(id:number){
     return this.rows.reduce((sum,line)=>line.id===id ? sum+Math.round(line.quantity*1000) : sum,0)/1000;
   }

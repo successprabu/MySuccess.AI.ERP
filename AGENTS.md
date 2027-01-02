@@ -142,3 +142,8 @@ Read docs/availability.md. Distinguish missing reports from reported Tally failu
 ## Tally stock shortages on quotations
 - Any fresh numeric balance permits quoting. If total demand for a SKU exceeds the balance (positive, zero or negative), require acknowledgement for quotation only. Show a warning, recheck the full list of shortages at approval and require explicit acknowledgement. Record the warning against that company and revision. Never treat a negative quantity as available for packing or dispatch.
 - Unknown balances, stale sync, changed mappings and missing price approvals remain blocking. Never infer an ERP link from names. Only admins apply mappings. No automated sends.
+
+## Inline product mapping and approved email files
+- Admin only. Scope catalogues, audit and link mutations to the active company. Treat name and unit matches as suggestions until reviewed. Require the previous target for remapping and unlinking. Record changes in Approval. Unlink clears the price approval and keeps both masters.
+- Reuse the same controls in mail review, stock, products and Product mapping. Bulk approval saves each confirmed row separately. Preserve enquiry edits and recheck quotation readiness server-side.
+- Prepare email files from the approved PDF endpoint only. Never automatically send or mark delivered. Gmail compose requires a manual attachment. See docs/availability.md for the operator flow.

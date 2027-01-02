@@ -1,3 +1,4 @@
+import {ProductLinks} from './product-links';
 import { Component, OnInit, computed, input, signal } from '@angular/core';
 import { api, inr, ist } from './api';
 
@@ -22,14 +23,16 @@ type Row = Record<string, unknown>;
 
 /** One list-and-form screen, shared by customers, products, users and Tally stock. */
 @Component({
-  selector: 'erp-records',
+  selector: 'erp-records', imports:[ProductLinks],
   template: `
     <h1>{{page().title}}</h1>
-    @if(page().path==='/api/tally/stock'){
-      <p>To link a stock item, open Tally sync → Products and stock → Review. An admin can select an existing ERP product or create one there.</p>
-    }
-    @if(page().path==='/api/products'){
-      <p>Already in Tally? Use Tally sync → Products and stock to link or create the product and approve its price.</p>
+    @if(mapping()){
+      <button class="secondary" (click)="mapping.set(false)">Back to list</button>
+      <erp-links [query]="query" (saved)="load()" />
+    } @else {
+    @if(canMap()){
+      <p>Link an existing product or create one from Tally. Verify its selling price before quoting.</p>
+      <button class="secondary" (click)="openLinks('')">Manage product links</button>
     }
     @if(error()){<p role="alert">{{error()}}</p>}
     @if(canWrite()){
@@ -52,17 +55,22 @@ type Row = Record<string, unknown>;
     <section class="panel">
       <input type="search" aria-label="Filter list" placeholder="Filter..." (input)="filter.set($any($event.target).value)">
       <table>
-        <tr>@for(f of columns(); track f.key){<th>{{f.label}}</th>}@if(canEdit()){<th></th>}</tr>
+        <tr>@if(canMap()){<th>Mapping</th>}@for(f of columns(); track f.key){<th>{{f.label}}</th>}@if(canEdit()){<th></th>}</tr>
         @for(row of visible(); track $index){
           <tr>
+            @if(canMap()){<td><button class="secondary" [disabled]="busy()" (click)="openLinks(row['name'])">Manage link</button></td>}
             @for(f of columns(); track f.key){<td [class.warn]="(f.key==='quantity' && (row['quantity']==null || +$any(row['quantity'])<0)) || (f.key==='mapping' && row['mapping']!=='Linked')">{{show(row, f)}}</td>}
             @if(canEdit()){<td><button class="secondary" (click)="editing.set(row)">Edit</button></td>}
           </tr>
         } @empty {<tr><td [attr.colspan]="columns().length + 1">{{loading() ? 'Loading...' : 'Nothing to show.'}}</td></tr>}
       </table>
-    </section>`
+    </section>}`
 })
 export class Records implements OnInit {
+  query='';
+  mapping=signal(false);
+  canMap=computed(()=>this.roles().includes('Admin') && ['/api/tally/stock','/api/products'].includes(this.page().path));
+  openLinks(value:unknown){this.query=String(value);this.mapping.set(true);}
   page = input.required<Page>();
   roles = input.required<string[]>();
   rows = signal<Row[]>([]);

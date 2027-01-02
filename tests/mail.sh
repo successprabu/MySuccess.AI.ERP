@@ -22,7 +22,7 @@ expect 200 GET /api/mail-agent/inbox "" "$ADMIN"
 jq -e '(.rows|length)==1 and .rows[0].quoteId>0' /tmp/body
 mail_id=$(jq .rows[0].enquiryId /tmp/body)
 expect 200 GET "/api/quotations?enquiryId=$mail_id" "" "$ADMIN"
-jq -e 'length==1 and .[0].approved==null and .[0].sheet.total==51.92' /tmp/body
+jq -e 'length==1 and .[0].approved==null and .[0].sheet.total==51.92 and .[0].sheet.details.terms=="New terms" and .[0].sheet.details.buyer.address=="Buyer Street"' /tmp/body
 # Reload the mail draft through SQL before approval. Whole numbers become decimal(18,3).
 approve_mail_quote() {
   local quote="$1"

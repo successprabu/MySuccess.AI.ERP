@@ -269,6 +269,7 @@ public static class MailAgent
         db.Enquiries.Add(enquiry);
         await db.SaveChangesAsync();
         var sheet=Quotations.Price(enquiry,until,policy.Settings.TaxPercent!.Value)!;
+        sheet=await DocumentSettings.Snapshot(db,config,enquiry,sheet,null);
         var quote=new QuoteRevision {CompanyId=company,EnquiryId=enquiry.Id,Revision=1,
             CreatedBy=reviewer??Guid.Empty,CreatedUtc=DateTime.UtcNow,Snapshot=JsonSerializer.Serialize(sheet)};
         db.QuoteRevisions.Add(quote);

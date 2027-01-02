@@ -9,7 +9,7 @@ using MySuccess.Domain;
 namespace MySuccess.Api;
 
 public record CustomerRequest([Required, StringLength(200)] string Name, [EmailAddress, StringLength(200)] string? Email,
-    [StringLength(30)] string? Phone, [StringLength(15)] string? Gstin, bool IsActive = true);
+    [StringLength(30)] string? Phone, [StringLength(15)] string? Gstin, bool IsActive = true, [StringLength(1500)] string? Address = null);
 public record ProductRequest([Required, StringLength(64)] string Sku, [Required, StringLength(200)] string Name,
     [Required, StringLength(20)] string Unit, [Range(0, 1_000_000_000)] decimal Price, bool IsActive = true);
 public record EnquiryLineRequest(int ProductId, [Range(0.001, 1_000_000_000)] decimal Quantity);
@@ -27,27 +27,34 @@ public static class Endpoints
         var api = app.MapGroup("/api").RequireAuthorization();
 
         api.MapQuotations();
-        api.MapGet("/customers", (string? q, ClaimsPrincipal user, ErpDb db) =>
+        api.MapDocuments();
+        api.MapGet("/customers", async (string? q, ClaimsPrincipal user, ErpDb db) =>
         {
             var company = user.CompanyId();
-            return db.Customers.Where(x => x.CompanyId == company && (q == null || x.Name.Contains(q)))
+            var rows = await db.Customers.Where(x => x.CompanyId == company && (q == null || x.Name.Contains(q)))
                 .OrderBy(x => x.Name).Take(500).ToListAsync();
+            var addresses = await DocumentSettings.Addresses(db, company, rows.Select(x => x.Id).ToArray());
+            return rows.Select(x => new { x.Id, x.Name, x.Email, x.Phone, x.Gstin, x.IsActive, x.CompanyId,
+                address = addresses.GetValueOrDefault(x.Id) });
         });
-        api.MapPost("/customers", (CustomerRequest input, ClaimsPrincipal user, ErpDb db) =>
+        api.MapPost("/customers", (CustomerRequest input, ClaimsPrincipal user, ErpDb db) => TallyPilotRoutes.Atomic(db, async () =>
         {
             var customer = new Customer { CompanyId = user.CompanyId(), Name = input.Name };
             Apply(customer, input);
             db.Add(customer);
-            return Save(db, () => Results.Created($"/api/customers/{customer.Id}", customer));
-        }).RequireAuthorization(p => p.RequireRole(Roles.Admin, Roles.Sales));
-        api.MapPut("/customers/{id:int}", async (int id, CustomerRequest input, ClaimsPrincipal user, ErpDb db) =>
+            await db.SaveChangesAsync();
+            await DocumentSettings.SetAddress(db, customer, input.Address);
+            return Results.Created($"/api/customers/{customer.Id}", customer);
+        })).RequireAuthorization(p => p.RequireRole(Roles.Admin, Roles.Sales));
+        api.MapPut("/customers/{id:int}", (int id, CustomerRequest input, ClaimsPrincipal user, ErpDb db) => TallyPilotRoutes.Atomic(db, async () =>
         {
             var company = user.CompanyId();
             var customer = await db.Customers.SingleOrDefaultAsync(x => x.Id == id && x.CompanyId == company);
             if (customer is null) return Results.NotFound();
             Apply(customer, input);
-            return await Save(db, () => Results.Ok(customer));
-        }).RequireAuthorization(p => p.RequireRole(Roles.Admin, Roles.Sales));
+            await DocumentSettings.SetAddress(db, customer, input.Address);
+            return Results.Ok(customer);
+        })).RequireAuthorization(p => p.RequireRole(Roles.Admin, Roles.Sales));
 
         api.MapGet("/products", (string? q, ClaimsPrincipal user, ErpDb db) =>
         {
@@ -75,8 +82,7 @@ public static class Endpoints
         api.MapGet("/enquiries", (ClaimsPrincipal user, ErpDb db) =>
         {
             var company = user.CompanyId();
-            return db.Enquiries.Where(x => x.CompanyId == company)
-                .OrderByDescending(x => x.Id).Take(200).Select(Summary).ToListAsync();
+            return Summaries(db, company, 200);
         });
         // A read-only, strict import for item lists copied from email or chat.
         // Never use a sender, price, recipient or company supplied by the message.
@@ -158,7 +164,8 @@ public static class Endpoints
                 customers = await db.Customers.CountAsync(x => x.CompanyId == company && x.IsActive),
                 products = await db.Products.CountAsync(x => x.CompanyId == company && x.IsActive),
                 byStatus = byStatus.Select(x => new { status = x.Status.ToString(), x.Count }),
-                recent = await enquiries.OrderByDescending(x => x.Id).Take(5).Select(Summary).ToListAsync(),
+                seller = (await DocumentSettings.Get(db, company, config)).Seller,
+                recent = await Summaries(db, company, 5),
                 tallyStatus = await TallyPilotRoutes.StockStatus(db,company,config),
                 tallyLastSyncUtc = lastSync is null ? (DateTime?)null : DateTime.SpecifyKind(lastSync.Value, DateTimeKind.Utc)
             };
@@ -216,17 +223,18 @@ public static class Endpoints
         });
     }
 
-    private static readonly System.Linq.Expressions.Expression<Func<Enquiry, object>> Summary = x => new
+    private static async Task<object[]> Summaries(ErpDb db, Guid company, int count)
     {
-        x.Id,
-        Customer = x.Customer!.Name,
-        x.Source,
-        Status = x.Status.ToString(),
-        x.RequiredBy,
-        x.Notes,
-        x.ReceivedAtUtc,
-        Lines = x.Lines.Select(l => new { l.Product!.Sku, l.Quantity, l.Product.Unit })
-    };
+        var rows = await db.Enquiries.Where(x => x.CompanyId == company && x.Customer!.CompanyId == company)
+            .OrderByDescending(x => x.Id).Take(count).Select(x => new {
+                x.Id, x.Customer, x.CustomerId, x.Source, x.Status, x.RequiredBy, x.Notes, x.ReceivedAtUtc,
+                Lines = x.Lines.Select(l => new { l.Product!.Sku, l.Quantity, l.Product.Unit }).ToList()
+            }).ToListAsync();
+        var addresses = await DocumentSettings.Addresses(db, company, rows.Select(x => x.CustomerId).ToArray());
+        return rows.Select(x => new { x.Id, Customer = x.Customer!.Name,
+            Buyer = DocumentSettings.Buyer(x.Customer!, addresses), x.Source, Status = x.Status.ToString(),
+            x.RequiredBy, x.Notes, x.ReceivedAtUtc, x.Lines }).ToArray();
+    }
 
     private static void Apply(Customer target, CustomerRequest input)
     {

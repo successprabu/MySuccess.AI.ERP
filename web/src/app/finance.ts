@@ -1,3 +1,4 @@
+import {Contact,ContactCard} from './general';
 import { Component, computed, signal, OnInit, OnDestroy } from '@angular/core';
 import { api, day, inr, ist } from './api';
 
@@ -10,7 +11,10 @@ interface Transaction {
   voucher: { guid:string; date:string; voucherType:string; voucherNumber:string; partyLedgerName:string;
     entries:{ledgerName:string;amount:number|null}[] };
 }
+interface Note {guid:string;terms:string;extra:string}
 interface Snapshot {
+  seller?:Contact; contacts?:{guid:string;party:Contact}[];
+  savedTerms?:Note[]; defaults?:{po:string;so:string;invoice:string};
   preview?:boolean; company:string; from:string; to:string; stale:boolean; pending:boolean; last:string|null;
   history:{id:number;stamp:string;payload:string}[];
   totals:{type:string;count:number;value:number}[];
@@ -20,7 +24,7 @@ interface Snapshot {
   };
 }
 const path = '/api/tally/pilot/finance';
-@Component({
+@Component({ imports:[ContactCard],
  selector:'erp-finance',
  styles:[`
    .top {display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
@@ -56,6 +60,7 @@ const path = '/api/tally/pilot/finance';
      </details>
    }
    @if(data();as d){
+     @if(d.seller){<section class="panel"><erp-contact [party]="d.seller"/></section>}
      <section class="summary top">
        <div><strong>{{d.company}}</strong><br><small>{{day(d.from)}} – {{day(d.to)}} · Read only</small></div>
        <div><b [class.warn]="d.stale">{{d.preview ? 'File preview · not saved' : d.pending ? 'Sync requested' : !d.last ? 'Waiting for connector' : d.stale ? 'Last saved data · check history' : 'Synced'}}</b>
@@ -87,21 +92,29 @@ const path = '/api/tally/pilot/finance';
            <tbody>@for(t of tx().slice(start(),start()+25);track t.voucher.guid){
              <tr><td>{{day(t.voucher.date)}}</td><td><details><summary>{{t.voucher.voucherType}} #{{t.voucher.voucherNumber}}</summary>
                @for(line of t.voucher.entries;track $index){<p>{{line.ledgerName || 'No accounting ledger'}} · {{money(line.amount)}}</p>}
-               <small>{{t.voucher.guid}}</small></details></td>
-               <td>{{t.voucher.partyLedgerName || '—'}}</td><td>{{t.status}}</td><td class="num">{{money(t.value)}}</td></tr>
+               <small>{{t.voucher.guid}}</small>
+               @if(!d.preview && t.voucher.guid && kind(t.voucher.voucherType);as k){
+                 <h3>Terms and conditions</h3>
+                 <p style="white-space:pre-wrap;overflow-wrap:anywhere">{{notes().get(t.voucher.guid)?.terms ?? d.defaults?.[k]}}</p>
+                 <label>Extra terms for this document<textarea #extra maxlength="2000" [value]="notes().get(t.voucher.guid)?.extra || ''" (input)="saved.set('')"></textarea></label>
+                 <small>Saving keeps these defaults with this voucher in ERP. Tally stays unchanged.</small>
+                 <button [disabled]="busy()" (click)="saveTerms(t.voucher.guid,extra.value)">Save terms</button>
+                 @if(saved()===t.voucher.guid){<small role="status">Terms saved</small>}
+               }</details></td>
+               <td>{{t.voucher.partyLedgerName || '—'}}<erp-contact [party]="byName().get(t.voucher.partyLedgerName)"/></td><td>{{t.status}}</td><td class="num">{{money(t.value)}}</td></tr>
            }</tbody></table>
          } @else if(view()==='Bills'){
            <p><b>{{report.billStatus}}</b></p>
            <p>Source balances only. Confirm each reference in Tally before relying on it. An unavailable report does not mean a zero balance. No reminders are sent.</p>
            <table><thead><tr><th>Ledger</th><th>Reference</th><th>Tally date</th><th class="num">Signed balance</th></tr></thead>
            <tbody>@for(b of bills().slice(start(),start()+25);track $index){
-             <tr><td>{{b.ledgerName}}</td><td>{{b.name}}</td><td>{{b.billDate || '—'}}</td><td class="num">{{money(b.closingBalance)}}</td></tr>
+             <tr><td>{{b.ledgerName}}<erp-contact [party]="byName().get(b.ledgerName)"/></td><td>{{b.name}}</td><td>{{b.billDate || '—'}}</td><td class="num">{{money(b.closingBalance)}}</td></tr>
            }</tbody></table>
          } @else {
            <p class="hint">Difference = closing balance − opening balance − signed movement. Review missing amounts and calculated accounts such as Profit &amp; Loss in Tally.</p>
            <table><thead><tr><th>Ledger</th><th class="num">Opening</th><th class="num">Movement</th><th class="num">Closing</th><th class="num">Difference</th></tr></thead>
            <tbody>@for(a of accounts().slice(start(),start()+25);track a.ledger.guid){
-             <tr [class.flag]="a.difference!==0"><td>{{a.ledger.name}}<small>{{a.ledger.parent}}</small></td>
+             <tr [class.flag]="a.difference!==0"><td>{{a.ledger.name}}<small>{{a.ledger.parent}}</small><erp-contact [party]="byGuid().get(a.ledger.guid)"/></td>
                <td class="num">{{money(a.ledger.openingBalance)}}</td><td class="num">{{money(a.movement)}}</td>
                <td class="num">{{money(a.ledger.closingBalance)}}</td>
                <td class="num" [class.warn]="a.difference!==0">{{a.difference===null ? 'Unknown' : a.difference===0 ? 'Matched' : money(a.difference)}}</td></tr>
@@ -121,6 +134,31 @@ const path = '/api/tally/pilot/finance';
  `
 })
 export class Finance implements OnInit, OnDestroy {
+  saved=signal('');
+  notes=computed(()=>new Map(this.data()?.savedTerms?.map(n=>[n.guid,n] as const)));
+  byGuid=computed(()=>new Map(this.data()?.contacts?.map(c=>[c.guid,c.party] as const)));
+  byName=computed(()=>{
+    const result=new Map<string,Contact|undefined>();
+    for(const {ledger} of this.report()?.accounts || []){
+      result.set(ledger.name,result.has(ledger.name)?undefined:this.byGuid().get(ledger.guid));
+    }
+    return result;
+  });
+  kind(type:string){
+    if(type==='Purchase Order')return 'po' as const;
+    if(type==='Sales Order')return 'so' as const;
+    return ['Sales','Purchase','Invoice','Sales Invoice','Purchase Invoice'].includes(type)?'invoice' as const:null;
+  }
+  async saveTerms(guid:string,extra:string){
+    if(this.busy() || this.data()?.preview)return;
+    this.error.set('');this.busy.set(true);this.saved.set('');
+    try{
+      const note=await api<Note>(path+'/terms','PUT',{guid,extra});
+      this.data.update(d=>d && {...d,savedTerms:[...(d.savedTerms||[]).filter(n=>n.guid!==guid),note]});
+      this.saved.set(guid);
+    }catch(e){this.error.set((e as Error).message);}
+    finally{this.busy.set(false);}
+  }
   data=signal<Snapshot|null>(null);
   view=signal('Review');
   type=signal('');

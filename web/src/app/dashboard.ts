@@ -1,8 +1,10 @@
+import {Contact,ContactCard} from './general';
 import { Component, OnInit, OnDestroy, signal } from '@angular/core';
 import { api, ist } from './api';
 import { Enquiry } from './enquiries';
 
 interface Summary {
+  seller?:Contact;
   customers: number;
   products: number;
   byStatus: {status: string; count: number}[];
@@ -11,12 +13,13 @@ interface Summary {
   tallyLastSyncUtc: string | null;
 }
 
-@Component({
+@Component({ imports:[ContactCard],
   selector: 'erp-dashboard',
   template: `
     <h1>Dashboard</h1>
     @if(error()){<p role="alert">{{error()}}</p>}
     @if(data(); as d){
+      @if(d.seller?.name){<section class="panel"><erp-contact [party]="d.seller"/></section>}
       <section class="panel" aria-live="polite" [style.border-left]="d.tallyStatus==='Online'?'5px solid #00726c':'5px solid #b45c14'">
         <strong>Tally · {{d.tallyStatus}}</strong>
         <p>Last successful stock sync · {{d.tallyLastSyncUtc ? ist(d.tallyLastSyncUtc)+' IST' : 'Waiting'}}</p>
@@ -39,7 +42,7 @@ interface Summary {
         <table>
           <tr><th>Customer</th><th>Status</th><th>Received (IST)</th></tr>
           @for(e of d.recent; track e.id){
-            <tr><td>{{e.customer}}</td><td>{{e.status}}</td><td>{{ist(e.receivedAtUtc)}}</td></tr>
+            <tr><td><erp-contact [party]="e.buyer"/></td><td>{{e.status}}</td><td>{{ist(e.receivedAtUtc)}}</td></tr>
           } @empty {<tr><td colspan="3">No enquiries yet.</td></tr>}
         </table>
       </section>

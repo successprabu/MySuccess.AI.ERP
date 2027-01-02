@@ -7,9 +7,25 @@ namespace MySuccess.Api;
 // Portable PDF 1.4 using the standard Courier font. Never silently replace unsupported characters.
 internal static class QuotePdf
 {
+    private static string Plain(string s) => s.Replace("\r\n","\n").Replace('\r','\n').Replace('\t',' ')
+        .Replace("₹","INR ").Replace('–','-').Replace('—','-').Replace('’',(char)39).Replace('‘',(char)39)
+        .Replace('“','"').Replace('”','"').Replace('•','-').Replace('\u00a0',' ');
+
+    private static IEnumerable<string> PartyLines(string label, PartyDetails p)
+    {
+        yield return label + p.Name;
+        if (p.Gstin != null) yield return "GSTIN: " + p.Gstin;
+        if (p.Email != null) yield return "Email: " + p.Email;
+        if (p.Phone != null) yield return "Phone: " + p.Phone;
+        if (p.Address != null) yield return "Address: " + p.Address;
+    }
+
+    private static IEnumerable<string> Details(DocumentDetails? d) => d == null ? Array.Empty<string>() :
+        PartyLines("", d.Seller).Concat(PartyLines("", d.Buyer)).Append(d.Terms).Append(d.AdditionalTerms);
+
     internal static bool Supported(QuoteSheet sheet) =>
         sheet.Items.SelectMany(i => new[] { i.Name, i.Sku, i.Unit }).Append(sheet.Customer).Append(sheet.Recipient ?? "")
-            .All(s => s.All(c => c is >= ' ' and <= '~'));
+            .Concat(Details(sheet.Details)).All(s => Plain(s).All(c => c == '\n' || c is >= ' ' and <= '~'));
 
     internal static byte[] Render(QuoteRevision revision, QuoteSheet sheet, bool pendingStock = false, bool uncertain = false)
     {
@@ -23,7 +39,12 @@ internal static class QuotePdf
             pages[^1].Append($"BT /F {size} Tf 40 {y -= 16} Td ({Escape(s)}) Tj ET\n");
         void Wrap(string s)
         {
-            foreach (var part in s.Chunk(84)) Line(new string(part));
+            foreach (var line in Plain(s).Split('\n'))
+                foreach (var part in line.Chunk(84).DefaultIfEmpty(Array.Empty<char>()))
+                {
+                    if (y < 60) Page();
+                    Line(new string(part));
+                }
         }
         void Page()
         {
@@ -33,11 +54,24 @@ internal static class QuotePdf
             Line($"Issued {revision.ReviewedUtc!.Value.AddMinutes(330):dd MMM yyyy} IST     Valid through {sheet.ValidUntil:dd MMM yyyy}     INR");
             pages[^1].Append("0.04 0.19 0.27 rg\n");
             y = 750;
+        }
+        Page();
+        if (sheet.Details is {} info)
+        {
+            void Party(string role, PartyDetails p)
+            {
+                foreach (var line in PartyLines(role, p)) Wrap(line);
+                Wrap(new string('-', 84));
+            }
+            if (info.Seller != new PartyDetails("",null,null,null,null)) Party("From: ", info.Seller);
+            Party("Customer: ", info.Buyer);
+        }
+        else
+        {
             Wrap("Customer: " + sheet.Customer);
             Wrap("Email: " + sheet.Recipient);
             Line(new string('-', 84));
         }
-        Page();
         int index = 0;
         foreach (var item in sheet.Items)
         {
@@ -56,6 +90,13 @@ internal static class QuotePdf
         else if (uncertain) Line("Stock availability and delivery are subject to confirmation.");
         else Line("Stock and delivery dates require separate confirmation.");
 
+        if (sheet.Details is {} d && (d.Terms.Length > 0 || d.AdditionalTerms.Length > 0))
+        {
+            if (y < 110) Page();
+            Wrap("TERMS AND CONDITIONS");
+            if (d.Terms.Length > 0) Wrap(d.Terms);
+            if (d.AdditionalTerms.Length > 0) Wrap(d.AdditionalTerms);
+        }
         var objects = new List<string> {
             "<< /Type /Catalog /Pages 2 0 R >>", "",
             "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>"

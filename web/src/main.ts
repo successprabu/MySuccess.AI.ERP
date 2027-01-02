@@ -1,3 +1,5 @@
+import {General} from './app/general';
+import {logo} from './logo';
 import {SavedData} from './app/saved-data';
 import {ProductLinks} from './app/product-links';
 import { Component, computed, effect, signal, untracked } from '@angular/core';
@@ -17,6 +19,7 @@ const pages: Record<string, Page> = {
     {key: 'email', label: 'Email', type: 'email'},
     {key: 'phone', label: 'Phone'},
     {key: 'gstin', label: 'GSTIN'},
+    {key: 'address', label: 'Billing address'},
     {key: 'isActive', label: 'Active', type: 'checkbox'}]},
   Products: {title: 'Products', path: '/api/products', editable: true, writers: ['Admin'], fields: [
     {key: 'sku', label: 'SKU', required: true},
@@ -39,10 +42,10 @@ const pages: Record<string, Page> = {
 
 @Component({
   selector: 'erp-root',
-  imports: [SavedData,ProductLinks,Finance, TallyPilot, Dashboard, Enquiries, Quotations, QuotePreview, Records],
+  imports: [General,SavedData,ProductLinks,Finance, TallyPilot, Dashboard, Enquiries, Quotations, QuotePreview, Records],
   template: `
     <header>
-      <strong class="brand"><b aria-hidden="true">M</b> MySuccess <em>ERP</em></strong>
+      <strong class="brand"><img [src]="badge" width="38" height="42" alt=""> MySuccess <em>ERP</em></strong>
       @if(token()){
         @if(companies().length){
           <label class="company">Active company
@@ -108,6 +111,7 @@ const pages: Record<string, Page> = {
               @case('Tally finance'){<erp-finance />}
               @case('Product mapping'){@if(roles().includes('Admin')){<section class="panel"><erp-links /></section>}}
               @case('Tally sync'){<erp-tally-pilot />}
+              @case('General'){@if(roles().includes('Admin')){<erp-general />}}
               @case('Users'){<erp-records [page]="pages['Users']" [roles]="roles()" />}
             }
           }
@@ -138,8 +142,9 @@ class App {
   canSetup = signal(false);
   setup = signal(false);
   notice = signal('');
+  badge = logo;
   menu = computed(() => ['Dashboard', 'Enquiries', 'Quotations', 'Customers', 'Products', 'Tally stock',
-    ...(this.roles().includes('Admin') ? ['Product mapping', 'Tally sync', 'Tally finance', 'Users'] : [])]);
+    ...(this.roles().includes('Admin') ? ['Product mapping', 'Tally sync', 'Tally finance', 'General', 'Users'] : [])]);
 
   constructor() {
     if (!token()) {

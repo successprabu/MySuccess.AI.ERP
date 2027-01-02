@@ -164,3 +164,6 @@ Compare stored and recalculated quote JSON by value. Decimal scale may change af
 
 ## Tally unavailable
 Use the last successful company and provider snapshot for stock, regardless of connector availability. Treat unknown stock as unconfirmed and never as zero. Keep ERP products, prices, customer review, mapping, drafts, approval and export usable with Tally offline. No live Tally call is required. If there is no matching source, quote using the company ERP catalogue without inferring stock. Preserve revision, price, role, scope and recipient validation. Record uncertainty at approval, and do not use it to reserve goods or promise delivery. Never relax connector authentication or sync integrity checks.
+
+## Document defaults
+- General is company-specific. Only admins edit shared terms, document defaults and seller details. Preserve buyer and seller snapshots and terms for each quotation revision, including email drafts. Use approved customer mappings and ERP addresses. Never write ERP terms to Tally. Keep synced records usable offline and build AI workflows around those saved records.

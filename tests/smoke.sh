@@ -48,6 +48,7 @@ VIEWER=$(login viewer@example.com 'Viewer-Test-123!')
 expect 403 PUT /api/general '{}' "$VIEWER"
 expect 204 PUT /api/general '{"name":"Test Seller","terms":"Shared terms","quoteTerms":"Quotation rules","invoiceTerms":"Invoice rules"}' "$ADMIN"
 expect 200 GET /api/customers "" "$VIEWER"
+source tests/briefs.sh
 expect 403 POST /api/customers '{"name":"Nope"}' "$VIEWER"
 expect 403 GET /api/users "" "$VIEWER"
 if [[ "${Tally__CloudTest:-}" == true ]]; then
@@ -295,6 +296,8 @@ if [[ "${Tally__CloudTest:-}" == true ]]; then
   scoped() {
     test "$(curl -sS -o /tmp/scope -w '%{http_code}' -H "Authorization: Bearer $1" -H "X-Erp-Company: $2" "$BASE$3")" = "$4"
   }
+  scoped "$ADMIN" "$sibling" /api/briefs 200
+  jq -e ' .schedule.recipients==[] and .history==[] and .expires==null' /tmp/scope
   scoped "$ADMIN" "$sibling" /api/general 200
   jq -e '.terms==null' /tmp/scope
   scoped "$ADMIN" "$sibling" /api/customers 200

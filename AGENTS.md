@@ -167,3 +167,6 @@ Use the last successful company and provider snapshot for stock, regardless of c
 
 ## Document defaults
 - General is company-specific. Only admins edit shared terms, document defaults and seller details. Preserve buyer and seller snapshots and terms for each quotation revision, including email drafts. Use approved customer mappings and ERP addresses. Never write ERP terms to Tally. Keep synced records usable offline and build AI workflows around those saved records.
+
+## Company notifications
+Read docs/briefs.md. Use n8n as the only timer. Keep scheduled summaries off by default, scope credentials and recipient permissions by company and preserve one claim per local date, slot, channel and destination. Never replay an uncertain send automatically.

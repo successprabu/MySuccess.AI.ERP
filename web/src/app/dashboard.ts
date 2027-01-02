@@ -20,8 +20,12 @@ interface Summary {
       <section class="panel" aria-live="polite" [style.border-left]="d.tallyStatus==='Online'?'5px solid #00726c':'5px solid #b45c14'">
         <strong>Tally · {{d.tallyStatus}}</strong>
         <p>Last successful stock sync · {{d.tallyLastSyncUtc ? ist(d.tallyLastSyncUtc)+' IST' : 'Waiting'}}</p>
-        @if(d.tallyStatus==='Offline'){<p role="alert">Tally is unavailable. Open the correct company. The connector will retry.</p>}
-        @if(d.tallyStatus==='No recent report' || d.tallyStatus==='Sync error'){<p role="alert">Stock updates delayed. Check Tally sync before quoting.</p>}
+        @if(d.tallyStatus!=='Online' || !d.tallyLastSyncUtc){
+          <p class="warn" role="status">You can keep working and approve quotations using saved ERP data.
+            @if(d.tallyLastSyncUtc){Stock may have changed since the last sync.}
+            @else {Stock availability is unconfirmed.}
+            Check availability before committing to delivery.</p>
+        }
       </section>
       <div class="cards">
         <div class="panel"><small>Customers</small><strong>{{d.customers}}</strong></div>

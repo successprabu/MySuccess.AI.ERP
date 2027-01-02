@@ -122,7 +122,7 @@ Check-ERP.cmd runs the unauthenticated readiness and route checks, followed by o
 
 4.3.5 retries the complete stock collection once on absent closing quantities. No partial merge. Reject empty, conflicting, wrong-unit and alternate-only zero results. Verify the test company's counts and quantities before starting Azure sync.
 
-4.3.6 supports explicit BalanceMissing on individual stock rows only after retrying the full set. Preserve every source key. Block approval and allocation for unknown balances. Do not interpret them as zero. Keep previous verified quantities in PriorStock on transition and omit unknowns from the current numeric projection. Reject unmarked nulls, all-unknown snapshots, conflicts and missing IDs. Test recovery and tenant isolation.
+4.3.6 supports explicit BalanceMissing on individual stock rows only after retrying the full set. Preserve every source key. Allow quoting with a warning for unknown balances. Block allocation of unverified stock. Do not interpret them as zero. Keep previous verified quantities in PriorStock on transition and omit unknowns from the current numeric projection. Reject unmarked nulls, all-unknown snapshots, conflicts and missing IDs. Test recovery and tenant isolation.
 
 4.3.7 treats the alternate closing balance as optional display text. Preserve a valid native balance if the alternate cannot be parsed. Unusable alternate-only values remain unknown in review mode. Keep rejecting malformed native quantities and conflicting comparable balances.
 
@@ -140,8 +140,8 @@ Read docs/availability.md. Distinguish missing reports from reported Tally failu
 - Check the active company label in both single and multiple company layouts, including mobile. Test mail review with tests/mail.sh via tests/smoke.sh.
 
 ## Tally stock shortages on quotations
-- Any fresh numeric balance permits quoting. If total demand for a SKU exceeds the balance (positive, zero or negative), require acknowledgement for quotation only. Show a warning, recheck the full list of shortages at approval and require explicit acknowledgement. Record the warning against that company and revision. Never treat a negative quantity as available for packing or dispatch.
-- Unknown balances, stale sync, changed mappings and missing price approvals remain blocking. Never infer an ERP link from names. Only admins apply mappings. No automated sends.
+- Any saved numeric balance permits quoting. If total demand for a SKU exceeds the balance (positive, zero or negative), require acknowledgement for quotation only. Show a warning, recheck the full list of shortages at approval and require explicit acknowledgement. Record the warning against that company and revision. Never treat a negative quantity as available for packing or dispatch.
+- Unknown balances, stale sync, unlinked products and old Tally price checks are advisory for quoting. Require a valid positive ERP selling price. Never infer an ERP link from names. Only admins apply mappings. No automated sends.
 
 ## Inline product mapping and approved email files
 - Admin only. Scope catalogues, audit and link mutations to the active company. Treat name and unit matches as suggestions until reviewed. Require the previous target for remapping and unlinking. Record changes in Approval. Unlink clears the price approval and keeps both masters.
@@ -150,3 +150,6 @@ Read docs/availability.md. Distinguish missing reports from reported Tally failu
 
 ## Quotation snapshot comparisons
 Compare stored and recalculated quote JSON by value. Decimal scale may change after SQL reload. Never use text equality, tolerances or rounding to approve a changed quote. Cover Gmail auto-drafts and reviewed drafts through approval and PDF export in tests/mail.sh.
+
+## Tally unavailable
+Use the last successful company and provider snapshot for stock, regardless of connector availability. Treat unknown stock as unconfirmed and never as zero. Keep ERP products, prices, customer review, mapping, drafts, approval and export usable with Tally offline. No live Tally call is required. If there is no matching source, quote using the company ERP catalogue without inferring stock. Preserve revision, price, role, scope and recipient validation. Record uncertainty at approval, and do not use it to reserve goods or promise delivery. Never relax connector authentication or sync integrity checks.

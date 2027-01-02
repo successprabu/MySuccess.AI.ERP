@@ -59,9 +59,10 @@ const root = '/api/tally/pilot';
             @if(s.delayed || s.financeDelayed){
               <p role="alert" class="warn">No successful {{s.delayed && s.financeDelayed ? 'stock or finance' : s.delayed ? 'stock' : 'finance'}} sync in {{s.delayMinutes}} minutes. Check the service, network and open company.</p>
             }
+            @if(s.stale || s.pending){<p role="status" class="warn">You can apply saved records and approve quotes. Check rates and availability before delivery.</p>}
             @if(s.availability==='Offline'){<p role="alert">Open the correct company in TallyPrime. The service retries automatically.</p>}
             @if(s.availability==='Sync error'){<p role="alert">Review the latest sync error below. Previous data is retained.</p>}
-            <small>Last successful stock and customer sync · {{s.last ? ist(s.last) + ' IST' : 'No snapshot'}} · Quote check within {{s.delayMinutes}} min</small>
+            <small>Last successful stock and customer sync · {{s.last ? ist(s.last) + ' IST' : 'No snapshot'}} · Delay warning after {{s.delayMinutes}} min</small>
           </div>
           <div class="row">
             <button class="secondary" (click)="refresh()" [disabled]="busy()">Refresh</button>
@@ -94,12 +95,12 @@ const root = '/api/tally/pilot';
               <div><strong>{{e.row.name}}</strong> · {{e.row.group}}
                 <small>Tally ID {{e.row.key}} @if(e.targetId){ · ERP #{{e.targetId}}}</small>
               </div>
-              @if(e.row.balanceMissing){<strong>Quantity unknown · Approval blocked</strong>} @else if(e.review || kind()==='Product'){
-                <button class="secondary" [disabled]="busy() || s.stale || s.pending" (click)="chosen.set(0); reviewing.set(reviewing() === e.id ? 0 : e.id)">{{reviewing() === e.id ? 'Cancel' : e.review ? 'Review' : 'Reconfirm price'}}</button>
+              @if(e.row.balanceMissing){<strong>Quantity unknown</strong>} @if(e.review || kind()==='Product'){
+                <button class="secondary" [disabled]="busy()" (click)="chosen.set(0); reviewing.set(reviewing() === e.id ? 0 : e.id)">{{reviewing() === e.id ? 'Cancel' : e.review ? 'Review' : 'Reconfirm price'}}</button>
               } @else {<span class="good">Mapped</span>}
             </div>
             @if(kind() === 'Product'){
-              <p>@if(e.row.balanceMissing){Verify the closing balance in Tally and sync again} @else { {{e.row.quantity}} {{e.row.unit}} on hand } · {{e.row.rate ? money(e.row.rate) : 'Price missing'}}
+              <p>@if(e.row.balanceMissing){Stock unknown. You can still link this product.} @else { {{e.row.quantity}} {{e.row.unit}} on hand } · {{e.row.rate ? money(e.row.rate) : 'Price missing'}}
                 @if(e.row.from){ from {{day(e.row.from)}}}</p>
               @for(loc of e.row.locations || []; track loc.name){<small>{{loc.name}} · {{loc.quantity}} {{e.row.unit}}</small>}
               @empty {<small>Godown breakdown unavailable. No allocation confirmed.</small>}
@@ -107,7 +108,7 @@ const root = '/api/tally/pilot';
               <p>{{e.row.email || 'No email'}} · {{e.row.phone || 'No phone'}} · {{e.row.gstin || 'No GSTIN'}}</p>
               <small>{{e.row.address}}</small>
             }
-            @if(reviewing() === e.id && !e.row.balanceMissing){
+            @if(reviewing() === e.id){
               <form class="review" #form (submit)="$event.preventDefault(); accept(e,form)">
                 @if(kind()==='Product' && !e.targetId){<small>Required unit: {{e.row.unit}}. Products with another unit are disabled.</small>}
                 <label>ERP record<select name="target" #target (change)="chosen.set(+target.value)" [disabled]="!!e.targetId" required>
@@ -121,7 +122,7 @@ const root = '/api/tally/pilot';
                   <label>Approved price (INR) · Confirm before quoting<input name="price" type="number" min="0.01" max="1000000000" step="0.01" [value]="e.row.rate ?? ''" required></label>
                 }
                 <label><input type="checkbox" required>I verified this match and approve creating or updating the ERP master with the displayed Tally data.</label>
-                <button [disabled]="busy() || s.stale || s.pending">Apply to ERP</button>
+                <button [disabled]="busy()">Apply to ERP</button>
               </form>
             }
           </article>
@@ -177,6 +178,8 @@ export class TallyPilot implements OnInit, OnDestroy {
     this.message.set('Sync requested. Keep the connector running on the Tally PC.');
   }); }
   accept(e:Entry, form:HTMLFormElement) {
+    const status=this.status();
+    if((status?.stale || status?.pending) && !confirm('Apply these saved details to ERP? Tally updates may be delayed.'))return;
     const values = new FormData(form);
     const targetId = e.targetId ?? (Number(values.get('target')) || null);
     this.refresh(0, async () => {

@@ -32,6 +32,7 @@ approve_mail_quote() {
   jq -e '.approved==true and .sheet.total==51.92' /tmp/body
   expect 200 GET "/api/quotations/$quote/pdf" "" "$ADMIN"
   grep -aq '^%PDF-' /tmp/body
+  grep -aq 'subject to confirmation' /tmp/body
 }
 approve_mail_quote "$(jq -er '.[0].id' /tmp/body)"
 for edit in '.sender="unknown@example.com"' '.hasAttachments=true' '.extraction.needsReview=true' '.extraction.lines[0].quantity=8'; do

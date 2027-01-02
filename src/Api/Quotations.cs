@@ -94,9 +94,9 @@ public static class Quotations
         {
             var enquiry = await Find(db,user.CompanyId(),id);
             if (enquiry == null) return Results.NotFound();
-            var warnings = new List<StockShortage>();
-            var reason = await TallyPilotRoutes.BlockReason(db,config,enquiry,warnings);
-            return Results.Ok(new { ready = reason == null, reason, warnings });
+            var check = new QuoteCheck();
+            var reason = await TallyPilotRoutes.BlockReason(db,config,enquiry,check);
+            return Results.Ok(new { ready = reason == null, reason, check.Warnings, check.Notices, check.LastSyncUtc });
         }).RequireAuthorization(p => p.RequireRole(Roles.Admin, Roles.Sales));
 
         routes.MapPost("/draft", (DraftQuote input, ClaimsPrincipal user, ErpDb db, AccountingProfile config) => Write(db, async () =>
@@ -109,7 +109,7 @@ public static class Quotations
             if (e == null) return Results.NotFound();
             if (e.Status is not (EnquiryStatus.Open or EnquiryStatus.Quoted))
                 return Conflict("Review and open this enquiry before drafting.");
-            if (await TallyPilotRoutes.BlockReason(db,config,e,[]) is {} reason) return Conflict(reason);
+            if (await TallyPilotRoutes.BlockReason(db,config,e,new QuoteCheck()) is {} reason) return Conflict(reason);
             var sheet = Price(e, input.ValidUntil, tax);
             if (sheet == null || sheet.Items.Any(i => i.Amount <= 0))
                 return Conflict("Check the active customer, product units and positive prices.");
@@ -143,8 +143,9 @@ public static class Quotations
                 return Conflict("Only the latest pending revision on an open enquiry can be reviewed.");
             if (input.Approve == true)
             {
-                var warnings = new List<StockShortage>();
-                if (await TallyPilotRoutes.BlockReason(db,config,e,warnings) is {} reason) return Conflict(reason);
+                var check = new QuoteCheck();
+                if (await TallyPilotRoutes.BlockReason(db,config,e,check) is {} reason) return Conflict(reason);
+                var warnings = check.Warnings;
                 if (!warnings.SequenceEqual(input.AcknowledgeStockShortages ?? []))
                     return Conflict("Stock warning changed or unconfirmed. Refresh and verify the current balance before approval.");
                 var email = Read(q).Recipient;
@@ -153,10 +154,10 @@ public static class Quotations
                     return Conflict("The confirmed email does not match this draft. Refresh and verify the recipient.");
                 if (!QuotePdf.Supported(Read(q)))
                     return Conflict("PDF export currently requires printable English characters in customer, email and item fields.");
-                if (warnings.Count > 0)
+                if (warnings.Count > 0 || check.Notices.Count > 0)
                     db.Add(new TallyEntry {
                         CompanyId=company, Kind="QuoteWarning", SourceKey=q.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                        Stamp=DateTime.UtcNow, Payload=JsonSerializer.Serialize(new { q.Id, q.Revision, warnings,
+                        Stamp=DateTime.UtcNow, Payload=JsonSerializer.Serialize(new { q.Id, q.Revision, warnings, check.Notices, check.LastSyncUtc, check.UncertainStock,
                             actor=user.FindFirstValue(ClaimTypes.NameIdentifier) })
                     });
                 e.Status = EnquiryStatus.Quoted;
@@ -178,8 +179,17 @@ public static class Quotations
                 await db.QuoteRevisions.AnyAsync(x => x.CompanyId == company && x.EnquiryId == q.EnquiryId && x.Revision > q.Revision))
                 return Conflict("Download requires the current, unexpired approved revision and unchanged customer and prices.");
             var key=q.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            var pendingStock=await db.TallyEntries.AnyAsync(x=>x.CompanyId==company && x.Kind=="QuoteWarning" && x.SourceKey==key);
-            return Results.File(QuotePdf.Render(q, Read(q), pendingStock), "application/pdf", $"Q-{q.EnquiryId}-R{q.Revision}.pdf");
+            var audit = await db.TallyEntries.Where(x=>x.CompanyId==company && x.Kind=="QuoteWarning" && x.SourceKey==key)
+                .Select(x=>x.Payload).SingleOrDefaultAsync();
+            var pendingStock = false;
+            var uncertain = false;
+            if (audit != null)
+            {
+                using var doc = JsonDocument.Parse(audit);
+                pendingStock = doc.RootElement.GetProperty("warnings").GetArrayLength() > 0;
+                uncertain = doc.RootElement.TryGetProperty("UncertainStock", out var flag) && flag.GetBoolean();
+            }
+            return Results.File(QuotePdf.Render(q, Read(q), pendingStock, uncertain), "application/pdf", $"Q-{q.EnquiryId}-R{q.Revision}.pdf");
         });
     }
 }

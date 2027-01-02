@@ -2,6 +2,9 @@ import { Component, computed, input, OnInit, signal } from '@angular/core';
 import { api, day, inr, ist } from './api';
 import type { Enquiry } from './enquiries';
 
+interface StockWarning {sku:string; balance:number; unit:string; requested:number}
+interface Readiness {ready:boolean; reason:string|null; warnings?:StockWarning[]}
+
 interface Revision {
   id: number; enquiryId: number; revision: number; approved: boolean | null;
   createdUtc: string; reviewedUtc: string | null;
@@ -18,6 +21,7 @@ interface Revision {
     .total {text-align:right; font-variant-numeric:tabular-nums}
     .total strong {display:block;font-size:1.4rem;color:#00645e}
     .tag {border-radius:1rem;padding:4px 12px;background:#e2f4f2;color:#045d56;font-size:14px}
+    .notice {border-left:4px solid #d6931c;background:#fff5df;color:#784509;padding:12px;margin:12px 0;overflow-wrap:anywhere}
     .check {display:flex;gap:8px;align-items:center}
     .check input {flex:none}
     summary {cursor:pointer;padding:8px}
@@ -42,7 +46,16 @@ interface Revision {
         @for(l of e.lines; track $index){<div>{{l.sku}} · {{l.quantity}} {{l.unit}}</div>}
         @if(canWrite() && (e.status === 'Open' || e.status === 'Quoted')){
           @if(check(); as result){
-            <p role="status" [class.warn]="!result.ready">{{result.ready ? 'Stock and approved prices checked' : result.reason + ' Select Refresh to recheck.'}}</p>
+            @if(result.warnings?.length){
+              <div class="notice" role="status">
+                <strong>Stock shortage · Confirm availability before delivery</strong>
+                @for(w of result.warnings;track w.sku){
+                  <div>{{w.sku}} · Tally balance {{w.balance}} {{w.unit}} · Requested {{w.requested}} {{w.unit}}</div>
+                }
+                You can quote now. Update stock in Tally and sync before dispatch.
+              </div>
+            }
+            <p role="status" [class.warn]="!result.ready">{{result.ready ? result.warnings?.length ? 'Prices checked. Stock warning applies.' : 'Stock and approved prices checked' : result.reason + ' Select Refresh to recheck.'}}</p>
           }
           <form class="row" (submit)="$event.preventDefault(); draft(valid.value, rate.valueAsNumber)">
             <label>Valid through (IST)<input type="date" #valid required [value]="latest()?.sheet?.validUntil || ''"></label>
@@ -78,15 +91,25 @@ interface Revision {
           }
         </p>
         @if(first && q.approved === null && canWrite() && selected()?.status === 'Open'){
+          @if(check()?.warnings?.length){
+            <label class="check notice"><input type="checkbox" #ack (change)="acknowledged.set(ack.checked)">
+              I acknowledge the stock shortage. This quote is subject to replenishment and does not guarantee delivery.</label>
+          }
           <label class="check"><input #confirmed type="checkbox" [disabled]="!q.sheet.recipient" (change)="verified.set(confirmed.checked)">
             I verified the recipient, rates, tax and validity for this revision.</label>
           <div class="row">
-            <button [disabled]="busy() || !check()?.ready || !verified() || !q.sheet.recipient" (click)="review(q,true)">Approve quotation</button>
+            <button [disabled]="busy() || !check()?.ready || !verified() || (!!check()?.warnings?.length && !acknowledged()) || !q.sheet.recipient" (click)="review(q,true)">Approve quotation</button>
             <button [disabled]="busy()" class="secondary" (click)="review(q,false)">Reject</button>
           </div>
         }
         @if(first && q.approved && selected()?.status === 'Quoted'){
-          <button [disabled]="busy()" (click)="download(q)">Download approved PDF</button>
+          <div class="row">
+            <button [disabled]="busy()" (click)="download(q)">Download approved PDF</button>
+            @if(canWrite() && shareSupported){
+              <button class="secondary" [disabled]="busy()" (click)="download(q,true)">Share approved PDF</button>
+            }
+          </div>
+          <small>Share only with the verified recipient {{q.sheet.recipient}}. If sharing is unavailable, attach the downloaded PDF to your email.</small>
         }
       </section>
     }
@@ -103,8 +126,9 @@ export class Quotations implements OnInit {
   busy = signal(false);
   error = signal('');
   verified = signal(false);
+  acknowledged = signal(false);
   loaded = signal(false);
-  check = signal<{ready:boolean;reason:string|null}|null>(null);
+  check = signal<Readiness|null>(null);
   money = inr.format;
   day = day;
   ist = ist;
@@ -114,12 +138,13 @@ export class Quotations implements OnInit {
   refresh() { return this.run(() => this.load()); }
   private async load() {
     this.verified.set(false);
+    this.acknowledged.set(false);
     this.loaded.set(false);
     this.check.set(null);
     this.history.set([]);
     this.enquiries.set(await api<Enquiry[]>('/api/enquiries'));
     if (this.id()) this.history.set(await api<Revision[]>('/api/quotations?enquiryId=' + this.id()));
-    if (this.id() && this.canWrite()) this.check.set(await api<{ready:boolean;reason:string|null}>('/api/quotations/readiness/'+this.id()));
+    if (this.id() && this.canWrite()) this.check.set(await api<Readiness>('/api/quotations/readiness/'+this.id()));
     this.loaded.set(true);
   }
   draft(validUntil: string, taxPercent: number) {
@@ -132,16 +157,29 @@ export class Quotations implements OnInit {
   }
   review(q: Revision, approve: boolean) {
     return this.run(async () => {
-      await api('/api/quotations/' + q.id + '/review', 'POST', {approve, confirmRecipient: approve ? q.sheet.recipient : null});
+      await api('/api/quotations/' + q.id + '/review', 'POST', {
+        approve, acknowledgeStockShortages: approve && this.acknowledged() ? this.check()?.warnings : [],
+        confirmRecipient: approve ? q.sheet.recipient : null});
       await this.load();
     });
   }
-  download(q: Revision) {
+  shareSupported = typeof navigator.share==='function' && typeof navigator.canShare==='function';
+  download(q: Revision, share=false) {
     return this.run(async () => {
       const blob = await api<Blob>('/api/quotations/' + q.id + '/pdf');
+      const name = 'Q-' + q.enquiryId + '-R' + q.revision + '.pdf';
+      if (share) {
+        const files=[new File([blob],name,{type:'application/pdf'})];
+        if (!navigator.canShare({files})) throw Error('Use Download approved PDF and attach it to your email.');
+        try { await navigator.share({files,title:name}); }
+        catch(e){
+          if ((e as Error).name !== 'AbortError') throw Error('Sharing unavailable. Download the PDF and attach it manually.');
+        }
+        return;
+      }
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = 'Q-' + q.enquiryId + '-R' + q.revision + '.pdf';
+      a.download = name;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 30000);
     });

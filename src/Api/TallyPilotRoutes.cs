@@ -32,6 +32,7 @@ public static partial class TallyPilotRoutes
         }
     }
 
+    internal static bool IsCurrentMaster(TallyRow row, string? accepted) => Master(row)==accepted;
     static string Master(TallyRow row) => JsonSerializer.Serialize(row with { Quantity = null, Locations = null });
     static TallyRow Read(TallyEntry e) => JsonSerializer.Deserialize<TallyRow>(e.Payload)!;
     static int Age(AccountingProfile config) => Math.Clamp(config.GetValue("Tally:FreshMinutes", 30), 1, 1440);

@@ -1,4 +1,4 @@
-import {MailReview, Buyer, Product, Decision} from './mail-review';
+import {MailReview, Buyer, Product, Stock, Decision} from './mail-review';
 import { Component, OnInit, OnDestroy, input, output, signal } from '@angular/core';
 import { api, ist } from './api';
 
@@ -86,7 +86,7 @@ interface Inbox {
             @if(r.result==='Review'){
               @if(!r.message.hasAttachments && b.enabled){
                 @if(ready()){
-                  <erp-mail-review [entry]="r" [admin]="admin()" [customers]="customers()" [products]="products()"
+                  <erp-mail-review [entry]="r" [admin]="admin()" [customers]="customers()" [products]="products()" [stock]="stock()"
                     [busy]="busy()" [checking]="checking()===r.id" (created)="created.emit($event)"
                     (review)="decide(r,$event)" (navigate)="navigate.emit($event)" />
                   @if(reviewError(); as issue){
@@ -109,6 +109,7 @@ interface Inbox {
 export class MailInbox implements OnInit, OnDestroy {
   customers=input.required<Buyer[]>();
   products=input.required<Product[]>();
+  stock=input.required<Stock[]>();
   ready=input.required<boolean>();
   created=output<Buyer>();
   navigate=output<string>();

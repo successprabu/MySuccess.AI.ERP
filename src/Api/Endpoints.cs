@@ -169,15 +169,21 @@ public static class Endpoints
             var company = user.CompanyId();
             // Read one company snapshot, projecting only stock fields to non-admin users.
             var products = await db.TallyEntries.AsNoTracking().Where(x => x.CompanyId == company && x.Kind == "Product")
-                .Select(x => new { x.Id, x.Stamp, x.Payload }).ToListAsync();
+                .Select(x => new { x.Id, x.Stamp, x.Payload, x.TargetId, x.Accepted }).ToListAsync();
             if (products.Count == 0)
                 return Results.Ok(await db.TallyStock.Where(x => x.CompanyId == company).OrderBy(x => x.Name).Take(500).ToListAsync());
             var checkedAt = await db.TallyEntries.Where(x => x.CompanyId == company && x.Kind == "MasterCursor")
                 .Select(x => (DateTime?)x.Stamp).SingleOrDefaultAsync();
+            var links=await db.Products.AsNoTracking().Where(x=>x.CompanyId==company)
+                .Select(x=>new {x.Id,x.Sku,x.IsActive,x.Unit,x.Name}).ToDictionaryAsync(x=>x.Id);
             return Results.Ok(products.Select(x =>
             {
                 var r = System.Text.Json.JsonSerializer.Deserialize<TallyRow>(x.Payload)!;
-                return new { x.Id, companyId = company, r.Name, r.Unit, r.Quantity, r.BalanceMissing, syncedAtUtc = checkedAt ?? x.Stamp };
+                var product=x.TargetId is int id ? links.GetValueOrDefault(id) : null;
+                var mapping=product==null ? "Not linked" : !product.IsActive ? "Inactive" :
+                    (product.Name!=r.Name || product.Unit!=r.Unit || !TallyPilotRoutes.IsCurrentMaster(r,x.Accepted))
+                        ? "Review required" : "Linked";
+                return new { x.Id, companyId = company, productId=product?.Id, sku=product?.Sku, mapping, r.Name, r.Unit, r.Quantity, r.BalanceMissing, syncedAtUtc = checkedAt ?? x.Stamp };
             }).OrderByDescending(r => r.BalanceMissing).ThenBy(r => r.Name).Take(500).ToArray());
         });
 

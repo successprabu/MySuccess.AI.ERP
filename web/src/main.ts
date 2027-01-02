@@ -24,6 +24,8 @@ const pages: Record<string, Page> = {
     {key: 'isActive', label: 'Active', type: 'checkbox'}]},
   'Tally stock': {title: 'Tally stock (read-only)', path: '/api/tally/stock', readonly: true, writers: [], fields: [
     {key: 'name', label: 'Item'},
+    {key: 'sku', label: 'ERP SKU'},
+    {key: 'mapping', label: 'ERP link'},
     {key: 'quantity', label: 'Quantity'},
     {key: 'unit', label: 'Unit'},
     {key: 'syncedAtUtc', label: 'Synced (IST)'}]},

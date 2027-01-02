@@ -84,6 +84,9 @@ const root = '/api/tally/pilot';
           <label>Name<input #search type="search" (keyup.enter)="filter(search.value)"></label>
           <button class="secondary" (click)="filter(search.value)" [disabled]="busy()">Search</button>
         </div>
+        @if(kind()==='Product'){
+          <p>Choose Review to link an ERP product with the same unit, or create one. Applying updates the ERP name and approved price. Stock stays in Tally.</p>
+        }
         <p>{{total()}} records · Unknown quantities appear first</p>
         @for(e of rows(); track e.id){
           <article>
@@ -92,7 +95,7 @@ const root = '/api/tally/pilot';
                 <small>Tally ID {{e.row.key}} @if(e.targetId){ · ERP #{{e.targetId}}}</small>
               </div>
               @if(e.row.balanceMissing){<strong>Quantity unknown · Approval blocked</strong>} @else if(e.review || kind()==='Product'){
-                <button class="secondary" [disabled]="busy() || s.stale || s.pending" (click)="reviewing.set(reviewing() === e.id ? 0 : e.id)">{{reviewing() === e.id ? 'Cancel' : e.review ? 'Review' : 'Reconfirm price'}}</button>
+                <button class="secondary" [disabled]="busy() || s.stale || s.pending" (click)="chosen.set(0); reviewing.set(reviewing() === e.id ? 0 : e.id)">{{reviewing() === e.id ? 'Cancel' : e.review ? 'Review' : 'Reconfirm price'}}</button>
               } @else {<span class="good">Mapped</span>}
             </div>
             @if(kind() === 'Product'){
@@ -106,10 +109,11 @@ const root = '/api/tally/pilot';
             }
             @if(reviewing() === e.id && !e.row.balanceMissing){
               <form class="review" #form (submit)="$event.preventDefault(); accept(e,form)">
+                @if(kind()==='Product' && !e.targetId){<small>Required unit: {{e.row.unit}}. Products with another unit are disabled.</small>}
                 <label>ERP record<select name="target" #target (change)="chosen.set(+target.value)" [disabled]="!!e.targetId" required>
                   @if(!e.targetId){<option value="">Choose a match</option><option value="0">Create a new record</option>}
                   @for(m of masters(); track m.id){
-                    <option [value]="m.id" [selected]="m.id === e.targetId">#{{m.id}} · {{m.name}} {{m.sku || m.email}} {{m.unit || ''}} {{m.price != null ? money(m.price) : ''}}</option>
+                    <option [disabled]="kind()==='Product' && m.unit!==e.row.unit" [value]="m.id" [selected]="m.id === e.targetId">#{{m.id}} · {{m.name}} {{m.sku || m.email}} {{m.unit || ''}} {{m.price != null ? money(m.price) : ''}}</option>
                   }
                 </select></label>
                 @if(kind() === 'Product'){

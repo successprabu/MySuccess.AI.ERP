@@ -25,6 +25,12 @@ type Row = Record<string, unknown>;
   selector: 'erp-records',
   template: `
     <h1>{{page().title}}</h1>
+    @if(page().path==='/api/tally/stock'){
+      <p>To link a stock item, open Tally sync → Products and stock → Review. An admin can select an existing ERP product or create one there.</p>
+    }
+    @if(page().path==='/api/products'){
+      <p>Already in Tally? Use Tally sync → Products and stock to link or create the product and approve its price.</p>
+    }
     @if(error()){<p role="alert">{{error()}}</p>}
     @if(canWrite()){
       <form class="panel row" #form (submit)="$event.preventDefault(); save(form)">
@@ -49,7 +55,7 @@ type Row = Record<string, unknown>;
         <tr>@for(f of columns(); track f.key){<th>{{f.label}}</th>}@if(canEdit()){<th></th>}</tr>
         @for(row of visible(); track $index){
           <tr>
-            @for(f of columns(); track f.key){<td>{{show(row, f)}}</td>}
+            @for(f of columns(); track f.key){<td [class.warn]="(f.key==='quantity' && (row['quantity']==null || +$any(row['quantity'])<0)) || (f.key==='mapping' && row['mapping']!=='Linked')">{{show(row, f)}}</td>}
             @if(canEdit()){<td><button class="secondary" (click)="editing.set(row)">Edit</button></td>}
           </tr>
         } @empty {<tr><td [attr.colspan]="columns().length + 1">{{loading() ? 'Loading...' : 'Nothing to show.'}}</td></tr>}

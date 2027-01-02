@@ -112,7 +112,7 @@ expect 200 GET /api/tally/stock "" "$VIEWER"
 jq -e 'length == 1 and .[0].quantity == 600' /tmp/body
 sync_batch 204 "$(resync '.batch.products[0].quantity=590')"
 expect 200 GET /api/tally/stock "" "$VIEWER"
-jq -e 'length == 1 and .[0].quantity == 590' /tmp/body
+jq -e --argjson product "$PRODUCT" 'length == 1 and .[0].quantity == 590 and .[0].productId==$product and .[0].sku=="M10" and .[0].mapping=="Linked"' /tmp/body
 expect 200 GET "/api/tally/pilot/masters?kind=Product&page=0" "" "$ADMIN"
 jq -e '.rows[0].review == false and .rows[0].targetId > 0' /tmp/body
 draft=$(jq -nc --argjson id "$ID" '{enquiryId:$id,previousRevision:0,taxPercent:18,validUntil:"2099-01-01"}')
@@ -123,13 +123,19 @@ sync_batch 204 "$(resync '.batch=null|.failure="Offline"')"
 expect 200 GET /api/tally/pilot/status "" "$ADMIN"
 jq -e '.availability=="Offline" and .stale and .last!=null' /tmp/body
 expect 409 POST /api/quotations/draft "$draft" "$ADMIN"
-sync_batch 204 "$(resync '.batch.products[0].quantity=99')"
-expect 409 POST /api/quotations/draft "$draft" "$ADMIN"
+for qty in 99 0 -18 100; do
+  sync_batch 204 "$(resync ".batch.products[0].quantity=$qty")"
+  expect 200 GET "/api/quotations/readiness/$ID" "" "$ADMIN"
+  jq -e --argjson qty "$qty" '.ready and .warnings==(if $qty==100 then [] else [{sku:"M10",balance:$qty,unit:"Nos",requested:100}] end)' /tmp/body
+done
 sync_batch 204 "$(resync '.batch.products[0].quantity=590')"
 expect 200 GET /api/tally/pilot/status "" "$ADMIN"
 jq -e '.availability=="Online" and (.delayed|not)' /tmp/body
-echo "PASS offline hold, insufficient stock and automatic recovery"
+echo "PASS offline hold, shortage warnings, exact balance and automatic recovery"
 expect 403 POST /api/quotations/draft "$draft" "$VIEWER"
+sync_batch 204 "$(resync '.batch.products[0].quantity=-18')"
+expect 200 GET "/api/quotations/readiness/$ID" "" "$ADMIN"
+jq -e '.ready and .warnings==[{sku:"M10",balance:-18,unit:"Nos",requested:100}]' /tmp/body
 expect 200 POST /api/quotations/draft "$draft" "$ADMIN"
 Q=$(jq .id /tmp/body)
 jq -e '.sheet.total == 1180 and .revision == 1' /tmp/body
@@ -139,11 +145,25 @@ expect 409 GET "/api/quotations/$Q/pdf" "" "$ADMIN"
 review='{"approve":true,"confirmRecipient":"buyer@example.com"}'
 expect 403 POST "/api/quotations/$Q/review" "$review" "$VIEWER"
 expect 409 POST "/api/quotations/$Q/review" '{"approve":true,"confirmRecipient":"wrong@example.com"}' "$ADMIN"
+sync_batch 204 "$(resync '.batch.products[0].quantity=99')"
+expect 409 POST "/api/quotations/$Q/review" "$review" "$ADMIN"
 sync_batch 204 "$(resync '.batch.products[0].quantity=0')"
 expect 409 POST "/api/quotations/$Q/review" "$review" "$ADMIN"
+sync_batch 204 "$(resync '.batch.products[0].quantity=-18')"
+expect 409 POST "/api/quotations/$Q/review" "$review" "$ADMIN"
+jq -e '.error | contains("unconfirmed")' /tmp/body
+ack=$(jq -c '.acknowledgeStockShortages=[{sku:"M10",balance:-18,unit:"Nos",requested:100}]' <<<"$review")
+sync_batch 204 "$(resync '.batch.products[0].quantity=-20')"
+expect 409 POST "/api/quotations/$Q/review" "$ack" "$ADMIN"
+expect 200 GET "/api/quotations/readiness/$ID" "" "$ADMIN"
+ack=$(jq -c --argjson review "$review" '$review+{acknowledgeStockShortages:.warnings}' /tmp/body)
+expect 200 POST "/api/quotations/$Q/review" "$ack" "$ADMIN"
 sync_batch 204 "$(resync '.batch.products[0].quantity=590')"
-expect 200 POST "/api/quotations/$Q/review" "$review" "$ADMIN"
+expect 200 GET "/api/quotations/readiness/$ID" "" "$ADMIN"
+jq -e '.ready and .warnings==[]' /tmp/body
 expect 200 GET "/api/quotations/$Q/pdf" "" "$ADMIN"
+grep -aq 'subject to replenishment' /tmp/body
+echo "PASS negative stock acknowledgement, changed balance, recovery and stable PDF warning"
 grep -aq '^%PDF-' /tmp/body
 expect 200 GET "/api/quotations?enquiryId=$ID" "" "$VIEWER"
 expect 200 PUT "/api/products/$PRODUCT" '{"sku":"M10","name":"Test bolt","unit":"Nos","price":11}' "$ADMIN"

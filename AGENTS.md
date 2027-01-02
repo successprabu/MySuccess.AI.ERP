@@ -138,3 +138,7 @@ Read docs/availability.md. Distinguish missing reports from reported Tally failu
 - Only admins verify additional sender links for unmatched, non-simulated messages. MailAlias is scoped by CompanyId and hashed sender, with customer ID and audit data in Payload. Retain revoked links as AliasHistory. Never change the primary quotation recipient. Alternate senders require human review every time.
 - Only exact active SKU and unit pairs preselect. Review other items manually without inferring unit conversions. Keep price approval in Products and Tally sync. Keep stock and pricing checks on the server. No automatic sends.
 - Check the active company label in both single and multiple company layouts, including mobile. Test mail review with tests/mail.sh via tests/smoke.sh.
+
+## Tally stock shortages on quotations
+- Any fresh numeric balance permits quoting. If total demand for a SKU exceeds the balance (positive, zero or negative), require acknowledgement for quotation only. Show a warning, recheck the full list of shortages at approval and require explicit acknowledgement. Record the warning against that company and revision. Never treat a negative quantity as available for packing or dispatch.
+- Unknown balances, stale sync, changed mappings and missing price approvals remain blocking. Never infer an ERP link from names. Only admins apply mappings. No automated sends.

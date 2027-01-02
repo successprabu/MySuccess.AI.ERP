@@ -1,4 +1,4 @@
-import { Component, computed, input, OnInit, signal } from '@angular/core';
+import { Component, computed, input, output, OnInit, signal } from '@angular/core';
 import { api, day, inr, ist } from './api';
 import type { Enquiry } from './enquiries';
 
@@ -18,6 +18,7 @@ interface Revision {
 @Component({
   selector: 'erp-quotations',
   styles: [`
+    .panel {overflow-x:auto}
     .total {text-align:right; font-variant-numeric:tabular-nums}
     .total strong {display:block;font-size:1.4rem;color:#00645e}
     .tag {border-radius:1rem;padding:4px 12px;background:#e2f4f2;color:#045d56;font-size:14px}
@@ -28,18 +29,18 @@ interface Revision {
     button, label {overflow-wrap:anywhere}
   `],
   template: `
-    <h1>Quotations</h1>
-    <p>Review the price and recipient before approval. No email is sent. Stock is checked at draft and approval. No stock is reserved or delivery date promised.</p>
+    @if(initialId()){<h2>3. Review, approve and share</h2>} @else {<h1>Quotations</h1>}
+    <p>Verify prices and the recipient, then approve to unlock PDF and email options. Approval does not send email or reserve stock.</p>
     <section class="panel">
       <div class="row">
-        <label>Enquiry
+        @if(!initialId()){<label>Enquiry
           <select #picker [disabled]="busy()" (change)="select(+picker.value)">
             <option value="">Choose an enquiry</option>
             @for(e of enquiries(); track e.id){
               <option [value]="e.id">#{{e.id}} · {{e.customer}} · {{e.status}}</option>
             }
           </select>
-        </label>
+        </label>} @else {<strong>Enquiry #{{id()}}</strong>}
         <button class="secondary" [disabled]="busy()" (click)="refresh()">Refresh</button>
       </div>
       @if(selected(); as e){
@@ -57,12 +58,13 @@ interface Revision {
             }
             <p role="status" [class.warn]="!result.ready">{{result.ready ? result.warnings?.length ? 'Prices checked. Stock warning applies.' : 'Stock and approved prices checked' : result.reason + ' Select Refresh to recheck.'}}</p>
           }
+          <details [open]="!latest() || latest()?.approved===false"><summary>{{latest()?'Change price, tax or validity':'Prepare draft'}}</summary>
           <form class="row" (submit)="$event.preventDefault(); draft(valid.value, rate.valueAsNumber)">
             <label>Valid through (IST)<input type="date" #valid required [value]="latest()?.sheet?.validUntil || ''"></label>
             <label>Tax (%)<input type="number" #rate min="0" max="100" step="0.01" required [value]="latest()?.sheet?.taxPercent ?? ''"></label>
             <button [disabled]="busy() || !loaded() || !check()?.ready">{{latest() ? 'Create new revision' : 'Create draft'}}</button>
           </form>
-          <small>Uses current product prices. A new revision replaces any earlier approval.</small>
+          <small>Uses current product prices. A new revision replaces any earlier approval.</small></details>
         } @else if(canWrite()){<p>Open this enquiry in Enquiries to create a draft.</p>}
       }
     </section>
@@ -109,13 +111,25 @@ interface Revision {
               <button class="secondary" [disabled]="busy()" (click)="download(q,true)">Share approved PDF</button>
             }
           </div>
-          <small>Share only with the verified recipient {{q.sheet.recipient}}. If sharing is unavailable, attach the downloaded PDF to your email.</small>
+          @if(canWrite() && q.sheet.recipient){
+            <h3>Email to {{q.sheet.recipient}}</h3>
+            <button title="Open the downloaded .eml in a compatible desktop mail app" [disabled]="busy()" (click)="download(q,false,true)">Prepare email with PDF</button>
+            <small> Open the .eml in a compatible mail app, check the sender and attachment, then press Send.</small>
+            <details><summary>Using Gmail in your browser?</summary>
+              <p>Download the approved PDF above. Open Gmail with the correct company account, attach Q-{{q.enquiryId}}-R{{q.revision}}.pdf and verify the recipient before sending.</p>
+              <a [href]="gmail(q)" target="_blank" rel="noopener noreferrer">Compose in Gmail (attach PDF manually)</a>
+            </details>
+            @if(note()){<p role="status">{{note()}}</p>}
+          }
         }
       </section>
     }
   `
 })
 export class Quotations implements OnInit {
+  initialId=input(0);
+  reviewed=output<void>();
+  note=signal('');
   roles = input.required<string[]>();
   canWrite = computed(() => this.roles().some(r => r === 'Admin' || r === 'Sales'));
   enquiries = signal<Enquiry[]>([]);
@@ -133,10 +147,11 @@ export class Quotations implements OnInit {
   day = day;
   ist = ist;
 
-  ngOnInit() { this.refresh(); }
+  ngOnInit() { this.select(this.initialId()); }
   select(id: number) { this.id.set(id); this.refresh(); }
   refresh() { return this.run(() => this.load()); }
   private async load() {
+    this.note.set('');
     this.verified.set(false);
     this.acknowledged.set(false);
     this.loaded.set(false);
@@ -160,11 +175,29 @@ export class Quotations implements OnInit {
       await api('/api/quotations/' + q.id + '/review', 'POST', {
         approve, acknowledgeStockShortages: approve && this.acknowledged() ? this.check()?.warnings : [],
         confirmRecipient: approve ? q.sheet.recipient : null});
+      this.reviewed.emit();
       await this.load();
     });
   }
   shareSupported = typeof navigator.share==='function' && typeof navigator.canShare==='function';
-  download(q: Revision, share=false) {
+  gmail(q:Revision){
+    const subject='Quotation Q-'+q.enquiryId+'-R'+q.revision;
+    return 'https://mail.google.com/mail/?'+new URLSearchParams({view:'cm',fs:'1',to:q.sheet.recipient||'',su:subject,
+      body:'Thank you for your enquiry. Please find the quotation attached for your review.'});
+  }
+  async emailFile(pdf:Blob,name:string,to:string){
+    if(!/^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.-]+$/.test(to))throw Error('Verify the email address and attach the approved PDF manually.');
+    const bytes=new Uint8Array(await pdf.arrayBuffer());
+    const boundary='quote_'+crypto.randomUUID();
+    const parts=['X-Unsent: 1','To: '+to,'Subject: Quotation '+name.slice(0,-4),'MIME-Version: 1.0',
+      'Content-Type: multipart/mixed; boundary="'+boundary+'"','','--'+boundary,'Content-Type: text/plain; charset=utf-8','',
+      'Thank you for your enquiry. Please find the quotation attached for your review.','','--'+boundary,
+      'Content-Type: application/pdf','Content-Disposition: attachment; filename="'+name+'"','Content-Transfer-Encoding: base64',''];
+    for(let i=0;i<bytes.length;i+=57)parts.push(btoa(String.fromCharCode(...bytes.subarray(i,i+57))));
+    parts.push('--'+boundary+'--','');
+    return new Blob([parts.join('\r\n')],{type:'message/rfc822'});
+  }
+  download(q: Revision, share=false, email=false) {
     return this.run(async () => {
       const blob = await api<Blob>('/api/quotations/' + q.id + '/pdf');
       const name = 'Q-' + q.enquiryId + '-R' + q.revision + '.pdf';
@@ -178,8 +211,9 @@ export class Quotations implements OnInit {
         return;
       }
       const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = name;
+      a.href = URL.createObjectURL(email?await this.emailFile(blob,name,q.sheet.recipient||''):blob);
+      a.download = email?name.slice(0,-4)+'.eml':name;
+      this.note.set('Download requested for '+a.download+'. Nothing has been sent.');
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 30000);
     });

@@ -9,7 +9,7 @@ using MySuccess.Domain;
 
 namespace MySuccess.Api;
 
-public record AcceptMaster(DateTime Stamp, int? TargetId, string? Sku, decimal? Price);
+public record AcceptMaster(DateTime Stamp, int? TargetId, string? Sku, decimal? Price, int? PreviousProductId = null, bool Unlink = false);
 public static partial class TallyPilotRoutes
 {
     internal static async Task<IResult> Atomic(ErpDb db, Func<Task<IResult>> action)
@@ -79,6 +79,39 @@ public static partial class TallyPilotRoutes
                 pending = state?.Payload == "Requested", freshMinutes = Age(config),
                 stale = availability != "Online" || delayed || last == null || last < DateTime.UtcNow.AddMinutes(-Age(config)) || state?.Payload == "Failed" };
         });
+        admin.MapGet("/product-links/{id:int}/history", async (int id, ClaimsPrincipal user, ErpDb db) =>
+        {
+            var company = user.CompanyId();
+            if (!await db.TallyEntries.AnyAsync(x => x.CompanyId == company && x.Kind == "Product" && x.Id == id))
+                return Results.NotFound();
+            var changes = new List<object>();
+            var approvals = db.TallyEntries.AsNoTracking().Where(x => x.CompanyId == company && x.Kind == "Approval")
+                .OrderByDescending(x => x.Id).Select(x => new { x.Stamp, x.Payload });
+            await foreach (var record in approvals.AsAsyncEnumerable())
+            {
+                using var doc = JsonDocument.Parse(record.Payload);
+                var entry = doc.RootElement;
+                if (!entry.TryGetProperty("Id", out var key) || key.GetInt32() != id) continue;
+                changes.Add(new { record.Stamp, change = entry.Clone() });
+                if (changes.Count == 20) break;
+            }
+            return Results.Ok(changes);
+        });
+        admin.MapGet("/product-links", async (ClaimsPrincipal user, ErpDb db) =>
+        {
+            var company = user.CompanyId();
+            var products = await db.Products.AsNoTracking().Where(p => p.CompanyId == company)
+                .OrderBy(p => p.Sku).Select(p => new { p.Id,p.Sku,p.Name,p.Unit,p.Price,p.IsActive }).ToListAsync();
+            var entries = await db.TallyEntries.AsNoTracking().Where(x => x.CompanyId == company && x.Kind == "Product")
+                .OrderBy(x => x.Id).ToListAsync();
+            var stock = entries.Select(e =>
+            {
+                var row = Read(e);
+                return new { e.Id, e.Stamp, productId = e.TargetId, row.Name, row.Unit, row.Quantity,
+                    row.Rate, current = !row.BalanceMissing && e.Accepted == Master(row) };
+            });
+            return Results.Ok(new { products, stock });
+        });
         admin.MapGet("/masters", async (ClaimsPrincipal user, ErpDb db, string kind, int page, string? q) =>
         {
             if (kind is not ("Product" or "Customer") || page is < 0 or > 1000) return Results.BadRequest();
@@ -126,7 +159,22 @@ public static partial class TallyPilotRoutes
                     !await db.TallyEntries.AnyAsync(x => x.CompanyId == company && x.Kind == "State" &&
                         x.Payload == "OK" && x.Accepted == config["Tally:Company"]))
                     return Results.Conflict(new { error = "Sync and refresh before applying this revision." });
-                if (e.TargetId != null && input.TargetId != e.TargetId)
+                var previous = e.TargetId;
+                if (input.PreviousProductId != null && (e.Kind != "Product" || previous != input.PreviousProductId))
+                    return Results.Conflict(new { error = "The link changed. Refresh before continuing." });
+                if (input.Unlink)
+                {
+                    if (input.PreviousProductId == null || input.TargetId != null)
+                        return Results.BadRequest();
+                    var check = await db.TallyEntries.SingleOrDefaultAsync(x => x.CompanyId == company &&
+                        x.Kind == "PriceCheck" && x.SourceKey == e.SourceKey);
+                    if (check != null) db.Remove(check);
+                    e.TargetId = null;
+                    e.Accepted = null;
+                    RecordLink(db, user, e, previous, null);
+                    return Results.NoContent();
+                }
+                if (previous != null && input.TargetId != previous && input.PreviousProductId == null)
                     return Results.Conflict(new { error = "This source already has a mapping." });
                 var r = Read(e);
                 if (r.BalanceMissing) return Results.Conflict(new { error = "Verify the closing quantity in Tally and sync again." });
@@ -154,6 +202,7 @@ public static partial class TallyPilotRoutes
                         return Results.BadRequest(new { error = "Enter an approved positive INR price with up to two decimals." });
                     var product = await db.Products.SingleOrDefaultAsync(x => x.CompanyId == company && x.Id == input.TargetId);
                     if (product == null && input.TargetId != null) return Results.NotFound();
+                    if (product != null && !product.IsActive) return Results.Conflict(new { error = "Choose an active product." });
                     if (product != null && product.Unit != r.Unit) return Results.Conflict(new { error = "Unit mismatch." });
                     if (product == null)
                     {
@@ -181,11 +230,17 @@ public static partial class TallyPilotRoutes
                     priceCheck.Payload = JsonSerializer.Serialize(input.Price!.Value);
                     priceCheck.Accepted = config.Provider;
                 }
-                db.Add(new TallyEntry { CompanyId = company, Kind = "Approval", SourceKey = Guid.NewGuid().ToString("N"),
-                    Stamp = DateTime.UtcNow, Payload = JsonSerializer.Serialize(new { e.Id, e.TargetId,
-                        actor = user.FindFirstValue(ClaimTypes.NameIdentifier), input.Price, e.Stamp }) });
+                RecordLink(db, user, e, previous, input.Price);
                 return Results.NoContent();
             }));
+    }
+
+    static void RecordLink(ErpDb db, ClaimsPrincipal user, TallyEntry e, int? previous, decimal? price)
+    {
+        db.Add(new TallyEntry { CompanyId = e.CompanyId, Kind = "Approval", SourceKey = Guid.NewGuid().ToString("N"),
+            Stamp = DateTime.UtcNow, Payload = JsonSerializer.Serialize(new { e.Id, e.TargetId, previous,
+                action = e.TargetId == null ? "Unlink" : previous == null ? "Link" : previous == e.TargetId ? "Review" : "Remap",
+                actor = user.FindFirstValue(ClaimTypes.NameIdentifier), Price = price, e.Stamp }) });
     }
 
     static async Task<IResult> Apply(ErpDb db, Guid company, TallyAttempt input, string provider)
